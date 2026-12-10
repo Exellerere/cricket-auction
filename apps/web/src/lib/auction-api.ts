@@ -194,7 +194,7 @@ export function toEngineRules(cfg: AuctionConfigRow): AuctionConfigRules {
 }
 
 export async function uploadAuctionMedia(
-  bucket: 'org-logos' | 'tournament-logos' | 'team-logos' | 'player-photos',
+  bucket: 'auction-org-logos' | 'auction-tournament-logos' | 'auction-team-logos' | 'auction-player-photos',
   pathPrefix: string,
   file: File
 ): Promise<string> {
@@ -214,7 +214,7 @@ export async function uploadAuctionMedia(
 export async function fetchOrganisations(): Promise<OrganisationRow[]> {
   if (!isSupabaseConfigured) return [];
   const { data, error } = await supabase
-    .from('organisations')
+    .from('auction_organisations')
     .select('*')
     .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
@@ -234,7 +234,7 @@ export async function createOrganisation(input: {
 
   const slug = `${slugify(input.name)}-${Math.random().toString(36).slice(2, 6)}`;
   const { data: org, error } = await supabase
-    .from('organisations')
+    .from('auction_organisations')
     .insert({
       name: input.name.trim(),
       slug,
@@ -249,7 +249,7 @@ export async function createOrganisation(input: {
 
   if (error || !org) throw new Error(error?.message || 'Failed to create organisation');
 
-  const { error: memberErr } = await supabase.from('organisation_memberships').insert({
+  const { error: memberErr } = await supabase.from('auction_organisation_members').insert({
     org_id: org.id,
     user_id: userId,
     role: 'org_admin',
@@ -263,7 +263,7 @@ export async function createOrganisation(input: {
 // ── TOURNAMENTS ──
 export async function fetchTournaments(orgId?: string): Promise<TournamentRow[]> {
   if (!isSupabaseConfigured) return [];
-  let q = supabase.from('tournaments').select('*').order('created_at', { ascending: false });
+  let q = supabase.from('auction_tournaments').select('*').order('created_at', { ascending: false });
   if (orgId) q = q.eq('org_id', orgId);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
@@ -286,7 +286,7 @@ export async function createTournament(input: {
 
   const slug = `${slugify(input.name)}-${Math.random().toString(36).slice(2, 6)}`;
   const { data, error } = await supabase
-    .from('tournaments')
+    .from('auction_tournaments')
     .insert({
       org_id: input.org_id,
       name: input.name.trim(),
@@ -306,14 +306,14 @@ export async function createTournament(input: {
   if (error || !data) throw new Error(error?.message || 'Failed to create tournament');
 
   // Seed default categories & default auction config
-  await supabase.from('player_categories').insert([
+  await supabase.from('auction_player_categories').insert([
     { tournament_id: data.id, name: 'Marquee', sort_order: 1, default_base_price: 10000000, badge_color: '#fde047' },
     { tournament_id: data.id, name: 'Category A', sort_order: 2, default_base_price: 5000000, badge_color: '#67e8f9' },
     { tournament_id: data.id, name: 'Category B', sort_order: 3, default_base_price: 2000000, badge_color: '#86efac' },
     { tournament_id: data.id, name: 'Uncapped', sort_order: 4, default_base_price: 1000000, badge_color: '#fdba74' },
   ]);
 
-  await supabase.from('auction_configs').insert({
+  await supabase.from('auction_configurations').insert({
     org_id: input.org_id,
     tournament_id: data.id,
     auction_name: `${input.name.trim()} Main Auction`,
@@ -326,7 +326,7 @@ export async function createTournament(input: {
 export async function fetchTeams(tournamentId: string): Promise<TeamRow[]> {
   if (!isSupabaseConfigured || !tournamentId) return [];
   const { data, error } = await supabase
-    .from('teams')
+    .from('auction_teams')
     .select('*')
     .eq('tournament_id', tournamentId)
     .order('name', { ascending: true });
@@ -349,7 +349,7 @@ export async function createTeam(input: {
   category_limits?: Record<string, { min?: number; max?: number }>;
 }): Promise<TeamRow> {
   const { data, error } = await supabase
-    .from('teams')
+    .from('auction_teams')
     .insert({
       org_id: input.org_id,
       tournament_id: input.tournament_id,
@@ -376,7 +376,7 @@ export async function createTeam(input: {
 export async function fetchCategories(tournamentId: string): Promise<PlayerCategoryRow[]> {
   if (!isSupabaseConfigured || !tournamentId) return [];
   const { data, error } = await supabase
-    .from('player_categories')
+    .from('auction_player_categories')
     .select('*')
     .eq('tournament_id', tournamentId)
     .order('sort_order', { ascending: true });
@@ -387,8 +387,8 @@ export async function fetchCategories(tournamentId: string): Promise<PlayerCateg
 export async function fetchTournamentRegistrations(tournamentId: string): Promise<RegistrationWithPlayer[]> {
   if (!isSupabaseConfigured || !tournamentId) return [];
   const { data, error } = await supabase
-    .from('tournament_player_registrations')
-    .select('*, player:players(*)')
+    .from('auction_player_registrations')
+    .select('*, player:auction_players(*)')
     .eq('tournament_id', tournamentId)
     .order('manual_order_index', { ascending: true, nullsFirst: false });
   if (error) throw new Error(error.message);
@@ -417,7 +417,7 @@ export async function createAndRegisterPlayer(input: {
   const fingerprint = buildDuplicateFingerprint(input.full_name, input.nationality, input.age);
 
   const { data: existingPlayer } = await supabase
-    .from('players')
+    .from('auction_players')
     .select('*')
     .eq('org_id', input.org_id)
     .eq('duplicate_fingerprint', fingerprint)
@@ -427,7 +427,7 @@ export async function createAndRegisterPlayer(input: {
 
   if (!playerId) {
     const { data: createdPlayer, error: pErr } = await supabase
-      .from('players')
+      .from('auction_players')
       .insert({
         org_id: input.org_id,
         full_name: input.full_name.trim(),
@@ -451,7 +451,7 @@ export async function createAndRegisterPlayer(input: {
   }
 
   const { data: reg, error: rErr } = await supabase
-    .from('tournament_player_registrations')
+    .from('auction_player_registrations')
     .upsert(
       {
         org_id: input.org_id,
@@ -464,7 +464,7 @@ export async function createAndRegisterPlayer(input: {
       },
       { onConflict: 'tournament_id,player_id' }
     )
-    .select('*, player:players(*)')
+    .select('*, player:auction_players(*)')
     .single();
 
   if (rErr || !reg) throw new Error(rErr?.message || 'Failed to register player');
@@ -475,7 +475,7 @@ export async function createAndRegisterPlayer(input: {
 export async function fetchAuctionConfig(tournamentId: string): Promise<AuctionConfigRow | null> {
   if (!isSupabaseConfigured || !tournamentId) return null;
   const { data, error } = await supabase
-    .from('auction_configs')
+    .from('auction_configurations')
     .select('*')
     .eq('tournament_id', tournamentId)
     .order('created_at', { ascending: true })
@@ -487,7 +487,7 @@ export async function fetchAuctionConfig(tournamentId: string): Promise<AuctionC
 
 export async function updateAuctionConfig(configId: string, patch: Partial<AuctionConfigRow>): Promise<AuctionConfigRow> {
   const { data, error } = await supabase
-    .from('auction_configs')
+    .from('auction_configurations')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', configId)
     .select()
@@ -578,7 +578,7 @@ export async function rpcPlaceBid(params: {
     params.idempotencyKey ||
     `bid_${params.sessionId}_${params.teamId}_${params.amount}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  const { data, error } = await supabase.rpc('rpc_place_bid', {
+  const { data, error } = await supabase.rpc('auction_place_bid', {
     p_session_id: params.sessionId,
     p_team_id: params.teamId,
     p_amount: params.amount,
@@ -594,7 +594,7 @@ export async function rpcFinalizePlayerSale(
   outcome: 'sold' | 'unsold' | 'withdrawn' | 'rtm',
   rtmTeamId?: string
 ) {
-  const { data, error } = await supabase.rpc('rpc_finalize_player_sale', {
+  const { data, error } = await supabase.rpc('auction_finalize_player_sale', {
     p_session_id: sessionId,
     p_outcome: outcome,
     p_rtm_team_id: rtmTeamId || null,
@@ -604,7 +604,7 @@ export async function rpcFinalizePlayerSale(
 }
 
 export async function rpcActivateNextPlayer(sessionId: string, registrationId?: string) {
-  const { data, error } = await supabase.rpc('rpc_activate_next_player', {
+  const { data, error } = await supabase.rpc('auction_activate_next_player', {
     p_session_id: sessionId,
     p_registration_id: registrationId || null,
   });
@@ -613,7 +613,7 @@ export async function rpcActivateNextPlayer(sessionId: string, registrationId?: 
 }
 
 export async function rpcToggleSessionPause(sessionId: string, pause: boolean) {
-  const { data, error } = await supabase.rpc('rpc_toggle_session_pause', {
+  const { data, error } = await supabase.rpc('auction_toggle_session_pause', {
     p_session_id: sessionId,
     p_pause: pause,
   });
@@ -622,7 +622,7 @@ export async function rpcToggleSessionPause(sessionId: string, pause: boolean) {
 }
 
 export async function rpcUndoLastBid(sessionId: string) {
-  const { data, error } = await supabase.rpc('rpc_undo_last_bid', {
+  const { data, error } = await supabase.rpc('auction_undo_last_bid', {
     p_session_id: sessionId,
   });
   if (error) throw new Error(error.message);
@@ -630,7 +630,7 @@ export async function rpcUndoLastBid(sessionId: string) {
 }
 
 export async function rpcReversePlayerSale(saleId: string, reason: string, reopenPlayer = true) {
-  const { data, error } = await supabase.rpc('rpc_reverse_player_sale', {
+  const { data, error } = await supabase.rpc('auction_reverse_player_sale', {
     p_sale_id: saleId,
     p_reason: reason,
     p_reopen_player: reopenPlayer,
@@ -645,7 +645,7 @@ export async function rpcRetainPlayer(
   teamId: string,
   retainedPrice: number
 ) {
-  const { data, error } = await supabase.rpc('rpc_retain_player', {
+  const { data, error } = await supabase.rpc('auction_retain_player', {
     p_tournament_id: tournamentId,
     p_registration_id: registrationId,
     p_team_id: teamId,

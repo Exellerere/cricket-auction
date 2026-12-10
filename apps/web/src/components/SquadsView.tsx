@@ -38,8 +38,8 @@ export function SquadsView({ tournamentId, teams, currency, onRefresh }: SquadsV
   const loadSquads = useCallback(async () => {
     if (!tournamentId) return;
     const { data, error: err } = await supabase
-      .from('team_squads')
-      .select('id, team_id, player_id, player_sale_id, acquired_price, acquisition_type, category_name, is_overseas, player:players(full_name, primary_role, nationality)')
+      .from('auction_squads')
+      .select('id, team_id, player_id, player_sale_id, acquired_price, acquisition_type, category_name, is_overseas, player:auction_players(full_name, primary_role, nationality)')
       .eq('tournament_id', tournamentId)
       .order('acquired_price', { ascending: false });
     if (!err && data) {

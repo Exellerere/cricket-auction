@@ -89,7 +89,7 @@ export function PlayersView({
     try {
       let photoUrl: string | undefined;
       if (photoFile) {
-        photoUrl = await uploadAuctionMedia('player-photos', activeOrg.id, photoFile);
+        photoUrl = await uploadAuctionMedia('auction-player-photos', activeOrg.id, photoFile);
       }
       const matchedCat = categories.find((c) => c.name === categoryName);
       await createAndRegisterPlayer({
@@ -217,8 +217,8 @@ export function PlayersView({
           (r) => r.player.full_name.toLowerCase().replace(/\s+/g, ' ').trim() === stem
         );
         if (!target) continue;
-        const url = await uploadAuctionMedia('player-photos', activeOrg.id, file);
-        await supabase.from('players').update({ photo_url: url }).eq('id', target.player_id);
+        const url = await uploadAuctionMedia('auction-player-photos', activeOrg.id, file);
+        await supabase.from('auction_players').update({ photo_url: url }).eq('id', target.player_id);
         matched++;
       }
       await onRefresh();
@@ -233,7 +233,7 @@ export function PlayersView({
 
   const handleDeleteRegistration = async (regId: string) => {
     setError(null);
-    const { error: delErr } = await supabase.from('tournament_player_registrations').delete().eq('id', regId);
+    const { error: delErr } = await supabase.from('auction_player_registrations').delete().eq('id', regId);
     if (delErr) setError(delErr.message);
     else await onRefresh();
   };

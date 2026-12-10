@@ -40,7 +40,7 @@ function TeamRepPortalContent() {
 
   const loadRepState = useCallback(async (uid: string) => {
     const { data: memberships } = await supabase
-      .from('team_memberships')
+      .from('auction_team_members')
       .select('team_id')
       .eq('user_id', uid);
 
@@ -50,7 +50,7 @@ function TeamRepPortalContent() {
       return;
     }
 
-    const { data: teamsData } = await supabase.from('teams').select('*').in('id', teamIds);
+    const { data: teamsData } = await supabase.from('auction_teams').select('*').in('id', teamIds);
     const loadedTeams = (teamsData || []) as TeamRow[];
     setMyTeams(loadedTeams);
 
@@ -67,13 +67,13 @@ function TeamRepPortalContent() {
         .limit(1)
         .maybeSingle(),
       supabase
-        .from('auction_configs')
+        .from('auction_configurations')
         .select('*')
         .eq('tournament_id', activeTeam.tournament_id)
         .limit(1)
         .maybeSingle(),
       supabase
-        .from('team_squads')
+        .from('auction_squads')
         .select('is_overseas')
         .eq('team_id', activeTeam.id),
     ]);
@@ -87,8 +87,8 @@ function TeamRepPortalContent() {
       setSession(s);
       if (s.current_registration_id) {
         const { data: regData } = await supabase
-          .from('tournament_player_registrations')
-          .select('*, player:players(*)')
+          .from('auction_player_registrations')
+          .select('*, player:auction_players(*)')
           .eq('id', s.current_registration_id)
           .maybeSingle();
         setCurrentReg((regData as unknown as RegistrationWithPlayer) || null);
@@ -102,7 +102,14 @@ function TeamRepPortalContent() {
     supabase.auth.getUser().then(({ data }) => {
       if (data.user) {
         setUserId(data.user.id);
-        loadRepState(data.user.id);
+        supabase
+          .from('auction_profiles')
+          .upsert({
+            id: data.user.id,
+            email: data.user.email || null,
+            full_name: (data.user.user_metadata?.full_name as string) || data.user.email?.split('@')[0] || 'Team Rep',
+          })
+          .then(() => loadRepState(data.user!.id));
       }
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_ev, s) => {

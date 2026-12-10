@@ -72,7 +72,7 @@ export function TeamsView({
       return;
     }
     supabase
-      .from('team_memberships')
+      .from('auction_team_members')
       .select('id, team_id, user_id, role, can_bid')
       .eq('team_id', selectedTeam.id)
       .then(({ data }) => {
@@ -92,7 +92,7 @@ export function TeamsView({
     try {
       let logoUrl: string | undefined;
       if (logoFile) {
-        logoUrl = await uploadAuctionMedia('team-logos', tournamentId, logoFile);
+        logoUrl = await uploadAuctionMedia('auction-team-logos', tournamentId, logoFile);
       }
       const created = await createTeam({
         org_id: activeOrg.id,
@@ -127,7 +127,7 @@ export function TeamsView({
     setStatusMsg(null);
     try {
       const { data: profile, error: pErr } = await supabase
-        .from('profiles')
+        .from('auction_profiles')
         .select('id, email, full_name')
         .ilike('email', repEmail.trim())
         .maybeSingle();
@@ -136,7 +136,7 @@ export function TeamsView({
         throw new Error('No registered user found with that email. Ask them to sign up first.');
       }
 
-      const { error: mErr } = await supabase.from('team_memberships').upsert(
+      const { error: mErr } = await supabase.from('auction_team_members').upsert(
         {
           team_id: selectedTeam.id,
           tournament_id: tournamentId,
@@ -151,7 +151,7 @@ export function TeamsView({
       setRepEmail('');
       setStatusMsg(`Assigned ${profile.email} as ${repRole.replace('_', ' ')} for ${selectedTeam.name}.`);
       const { data } = await supabase
-        .from('team_memberships')
+        .from('auction_team_members')
         .select('id, team_id, user_id, role, can_bid')
         .eq('team_id', selectedTeam.id);
       setTeamMembers((data || []) as TeamMemberRow[]);

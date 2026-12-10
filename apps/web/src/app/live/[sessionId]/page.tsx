@@ -47,18 +47,18 @@ export default function PublicLedDisplayPage() {
     setSession(s);
 
     const [{ data: cData }, { data: tData }, { data: salesData }, { data: qData }] = await Promise.all([
-      supabase.from('auction_configs').select('*').eq('id', s.config_id).maybeSingle(),
-      supabase.from('teams').select('*').eq('tournament_id', s.tournament_id).order('name', { ascending: true }),
+      supabase.from('auction_configurations').select('*').eq('id', s.config_id).maybeSingle(),
+      supabase.from('auction_teams').select('*').eq('tournament_id', s.tournament_id).order('name', { ascending: true }),
       supabase
-        .from('player_sales')
-        .select('id, sold_price, sale_type, player:players(full_name, primary_role), team:teams(name, short_code)')
+        .from('auction_sales')
+        .select('id, sold_price, sale_type, player:auction_players(full_name, primary_role), team:auction_teams(name, short_code)')
         .eq('session_id', s.id)
         .eq('is_reversed', false)
         .order('sold_at', { ascending: false })
         .limit(6),
       supabase
         .from('auction_player_queue')
-        .select('id, registration:tournament_player_registrations(category_name, player:players(full_name))')
+        .select('id, registration:auction_player_registrations(category_name, player:auction_players(full_name))')
         .eq('session_id', s.id)
         .eq('round_number', s.round_number)
         .eq('state', 'queued')
@@ -83,8 +83,8 @@ export default function PublicLedDisplayPage() {
 
     if (s.current_registration_id) {
       const { data: regData } = await supabase
-        .from('tournament_player_registrations')
-        .select('*, player:players(*)')
+        .from('auction_player_registrations')
+        .select('*, player:auction_players(*)')
         .eq('id', s.current_registration_id)
         .maybeSingle();
       setCurrentReg((regData as unknown as RegistrationWithPlayer) || null);
@@ -106,7 +106,7 @@ export default function PublicLedDisplayPage() {
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'player_sales', filter: `session_id=eq.${sessionId}` },
+        { event: '*', schema: 'public', table: 'auction_sales', filter: `session_id=eq.${sessionId}` },
         () => loadSnapshot()
       )
       .subscribe();

@@ -57,7 +57,7 @@ export function TournamentsView({
     try {
       let logoUrl: string | undefined;
       if (logoFile) {
-        logoUrl = await uploadAuctionMedia('tournament-logos', activeOrg.id, logoFile);
+        logoUrl = await uploadAuctionMedia('auction-tournament-logos', activeOrg.id, logoFile);
       }
       const created = await createTournament({
         org_id: activeOrg.id,
@@ -90,7 +90,7 @@ export function TournamentsView({
     if (!activeTournamentId || !catName.trim()) return;
     setError(null);
     try {
-      const { error: catErr } = await supabase.from('player_categories').insert({
+      const { error: catErr } = await supabase.from('auction_player_categories').insert({
         tournament_id: activeTournamentId,
         name: catName.trim(),
         sort_order: categories.length + 1,

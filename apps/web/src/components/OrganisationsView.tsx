@@ -44,7 +44,7 @@ export function OrganisationsView({
     try {
       let logoUrl: string | undefined;
       if (logoFile) {
-        logoUrl = await uploadAuctionMedia('org-logos', 'orgs', logoFile);
+        logoUrl = await uploadAuctionMedia('auction-org-logos', 'orgs', logoFile);
       }
       const created = await createOrganisation({
         name,
@@ -73,7 +73,7 @@ export function OrganisationsView({
     setError(null);
     try {
       const { error: upErr } = await supabase
-        .from('organisations')
+        .from('auction_organisations')
         .update({
           name: editOrgName.trim() || activeOrg.name,
           updated_at: new Date().toISOString(),

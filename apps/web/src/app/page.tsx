@@ -117,11 +117,21 @@ function AuctionAppShell() {
   }, [activeOrgId, activeTournamentId, activeSessionId]);
 
   useEffect(() => {
+    const ensureProfile = async (u: { id: string; email?: string; user_metadata?: Record<string, unknown> }) => {
+      try {
+        await supabase.from('auction_profiles').upsert({
+          id: u.id,
+          email: u.email || null,
+          full_name: (u.user_metadata?.full_name as string) || u.email?.split('@')[0] || 'Cricket User',
+        });
+      } catch {}
+    };
+
     supabase.auth.getUser().then(({ data }) => {
       setUserEmail(data.user?.email || null);
       if (data.user) {
         setUserRoleLabel('ORG ADMIN');
-        loadWorkspaceData();
+        ensureProfile(data.user).then(() => loadWorkspaceData());
       }
     });
 
@@ -129,7 +139,7 @@ function AuctionAppShell() {
       setUserEmail(session?.user?.email || null);
       if (session?.user) {
         setUserRoleLabel('ORG ADMIN');
-        loadWorkspaceData();
+        ensureProfile(session.user).then(() => loadWorkspaceData());
       } else {
         setUserRoleLabel('GUEST');
         setOrganisations([]);

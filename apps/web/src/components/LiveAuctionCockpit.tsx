@@ -83,13 +83,13 @@ export function LiveAuctionCockpit({
     const [{ data: sess }, { data: bidList }, { data: sqList }] = await Promise.all([
       supabase.from('auction_sessions').select('*').eq('id', sid).maybeSingle(),
       supabase
-        .from('bids')
+        .from('auction_bids')
         .select('id, team_id, amount, bid_source, status, created_at')
         .eq('session_id', sid)
         .order('created_at', { ascending: false })
         .limit(25),
       supabase
-        .from('team_squads')
+        .from('auction_squads')
         .select('team_id, is_overseas, category_name')
         .eq('tournament_id', tournamentId),
     ]);
@@ -115,12 +115,12 @@ export function LiveAuctionCockpit({
       )
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'bids', filter: `session_id=eq.${sid}` },
+        { event: 'INSERT', schema: 'public', table: 'auction_bids', filter: `session_id=eq.${sid}` },
         () => loadLiveDetails(sid)
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'teams', filter: `tournament_id=eq.${tournamentId}` },
+        { event: '*', schema: 'public', table: 'auction_teams', filter: `tournament_id=eq.${tournamentId}` },
         () => {
           onRefresh();
           loadLiveDetails(sid);
@@ -272,7 +272,7 @@ export function LiveAuctionCockpit({
       }
       const nextRound = session.round_number + 1;
       await supabase
-        .from('tournament_player_registrations')
+        .from('auction_player_registrations')
         .update({ status: 'reopened' })
         .in('id', unsoldQueue.map((u) => u.registrationId));
 

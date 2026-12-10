@@ -24,8 +24,8 @@ export async function GET(
   const client = createClient(url, key, { auth: { persistSession: false } });
 
   const { data: tournament, error: tErr } = await client
-    .from('tournaments')
-    .select('id, org_id, name, slug, city, venue, start_date, end_date, status, external_ref')
+    .from('auction_tournaments')
+    .select('id, org_id, name, slug, city, venue, start_date, end_date, status, cricketlive_tournament_id, external_ref')
     .eq('id', id)
     .maybeSingle();
 
@@ -35,12 +35,12 @@ export async function GET(
 
   const [{ data: teams }, { data: squads }] = await Promise.all([
     client
-      .from('teams')
+      .from('auction_teams')
       .select('id, name, short_code, primary_color, initial_budget, remaining_purse, total_spent, external_ref')
       .eq('tournament_id', id),
     client
-      .from('team_squads')
-      .select('team_id, acquired_price, acquisition_type, category_name, is_overseas, player:players(id, full_name, nationality, batting_style, bowling_style, primary_role, is_wicketkeeper, external_ref)')
+      .from('auction_squads')
+      .select('team_id, acquired_price, acquisition_type, category_name, is_overseas, player:auction_players(id, full_name, nationality, batting_style, bowling_style, primary_role, is_wicketkeeper, external_ref)')
       .eq('tournament_id', id),
   ]);
 

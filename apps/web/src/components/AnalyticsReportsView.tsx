@@ -47,8 +47,8 @@ export function AnalyticsReportsView({
   useEffect(() => {
     if (!tournamentId) return;
     supabase
-      .from('player_sales')
-      .select('id, sold_price, sale_type, sold_at, is_reversed, player:players(full_name, primary_role, player_origin), team:teams(name, short_code)')
+      .from('auction_sales')
+      .select('id, sold_price, sale_type, sold_at, is_reversed, player:auction_players(full_name, primary_role, player_origin), team:auction_teams(name, short_code)')
       .eq('tournament_id', tournamentId)
       .order('sold_at', { ascending: false })
       .then(({ data }) => {
@@ -56,7 +56,7 @@ export function AnalyticsReportsView({
       });
 
     supabase
-      .from('audit_logs')
+      .from('auction_audit_logs')
       .select('id, action, entity_type, actor_role, created_at')
       .eq('tournament_id', tournamentId)
       .order('created_at', { ascending: false })

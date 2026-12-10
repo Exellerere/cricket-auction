@@ -46,6 +46,11 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         if (signUpErr) {
           setError(signUpErr.message);
         } else if (data.session) {
+          await supabase.from('auction_profiles').upsert({
+            id: data.session.user.id,
+            email: data.session.user.email,
+            full_name: fullName.trim() || email.split('@')[0],
+          });
           onSuccess?.();
           onClose();
         } else {
@@ -53,13 +58,23 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
           setMode('signin');
         }
       } else {
-        const { error: signInErr } = await supabase.auth.signInWithPassword({
+        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
         });
         if (signInErr) {
           setError(signInErr.message);
         } else {
+          if (signInData.user) {
+            await supabase.from('auction_profiles').upsert({
+              id: signInData.user.id,
+              email: signInData.user.email,
+              full_name:
+                (signInData.user.user_metadata?.full_name as string) ||
+                signInData.user.email?.split('@')[0] ||
+                'Cricket User',
+            });
+          }
           onSuccess?.();
           onClose();
         }
