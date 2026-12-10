@@ -246,6 +246,7 @@ function AuctionAppShell() {
               categories={categories}
               registrations={registrations}
               currency={currency}
+              defaultPurse={config?.default_team_purse ?? 100000000}
               onRefresh={loadWorkspaceData}
             />
           )}
@@ -271,6 +272,12 @@ function AuctionAppShell() {
               sessions={sessions}
               categories={categories}
               registrations={registrations}
+              userEmail={userEmail}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onWorkspaceCreated={(orgId, trnId) => {
+                setActiveOrgId(orgId);
+                setActiveTournamentId(trnId);
+              }}
               onSelectSessionAndLaunch={(sid) => {
                 setActiveSessionId(sid);
                 setActiveTab('live');

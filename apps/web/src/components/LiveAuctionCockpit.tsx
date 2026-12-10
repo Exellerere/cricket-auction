@@ -158,10 +158,18 @@ export function LiveAuctionCockpit({
     return map;
   }, [squadRows]);
 
+  useEffect(() => {
+    if (teams.length > 0 && (!selectedTeamId || !teams.some((t) => t.id === selectedTeamId))) {
+      setSelectedTeamId(teams[0].id);
+    }
+  }, [teams, selectedTeamId]);
+
   const minPoolBasePrice = useMemo(() => {
-    const upcoming = registrations.filter((r) => r.status === 'upcoming' || r.status === 'reopened');
-    if (upcoming.length === 0) return rules?.defaultBasePrice ?? 0;
-    return upcoming.reduce((min, r) => Math.min(min, Number(r.base_price)), Infinity);
+    const activeOrUpcoming = registrations.filter(
+      (r) => r.status === 'upcoming' || r.status === 'reopened' || r.status === 'in_auction'
+    );
+    if (activeOrUpcoming.length === 0) return rules?.defaultBasePrice ?? 0;
+    return activeOrUpcoming.reduce((min, r) => Math.min(min, Number(r.base_price)), Infinity);
   }, [registrations, rules?.defaultBasePrice]);
 
   const remainingSeconds = useMemo(() => {
@@ -502,7 +510,44 @@ export function LiveAuctionCockpit({
                   >
                     START UNSOLD RE-AUCTION ROUND
                   </button>
+                  {session.status !== 'completed' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        await supabase
+                          .from('auction_sessions')
+                          .update({ status: 'completed', completed_at: new Date().toISOString() })
+                          .eq('id', session.id);
+                        await loadLiveDetails(session.id);
+                        await onRefresh();
+                        setBusy(false);
+                      }}
+                      className="comic-button px-5 py-2.5 rounded-xl bg-white text-slate-950 font-comic text-sm"
+                    >
+                      COMPLETE SESSION
+                    </button>
+                  )}
                 </div>
+                {registrations.some((r) => r.status === 'upcoming' || r.status === 'reopened') && (
+                  <div className="pt-3 border-t-2 border-black/20 flex flex-wrap justify-center gap-1.5">
+                    {registrations
+                      .filter((r) => r.status === 'upcoming' || r.status === 'reopened')
+                      .slice(0, 6)
+                      .map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleNextPlayer(r.id)}
+                          className="comic-button px-2.5 py-1 rounded-lg bg-white text-slate-950 font-comic text-[11px]"
+                        >
+                          ▶ {r.player.full_name}
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
 

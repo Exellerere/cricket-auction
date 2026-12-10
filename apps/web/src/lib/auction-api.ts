@@ -113,6 +113,8 @@ export interface AuctionConfigRow {
   currency_symbol: string;
   currency_notation: 'indian_cr_lakh' | 'compact' | 'standard';
   default_base_price: number;
+  default_team_purse: number;
+  increment_mode: 'flat' | 'tiered';
   min_bid_increment: number;
   increment_tiers: { upToAmount: number | null; increment: number }[];
   max_bid_cap: number | null;
@@ -177,6 +179,8 @@ export function toEngineRules(cfg: AuctionConfigRow): AuctionConfigRules {
       notation: cfg.currency_notation || 'indian_cr_lakh',
     },
     defaultBasePrice: Number(cfg.default_base_price),
+    defaultTeamPurse: Number(cfg.default_team_purse ?? 100000000),
+    incrementMode: cfg.increment_mode || 'tiered',
     minBidIncrement: Number(cfg.min_bid_increment),
     incrementTiers: Array.isArray(cfg.increment_tiers) ? cfg.increment_tiers : [],
     maxBidCap: cfg.max_bid_cap !== null ? Number(cfg.max_bid_cap) : null,
@@ -306,18 +310,20 @@ export async function createTournament(input: {
   if (error || !data) throw new Error(error?.message || 'Failed to create tournament');
 
   // Seed default categories & default auction config
-  await supabase.from('auction_player_categories').insert([
+  const { error: catErr } = await supabase.from('auction_player_categories').insert([
     { tournament_id: data.id, name: 'Marquee', sort_order: 1, default_base_price: 10000000, badge_color: '#fde047' },
     { tournament_id: data.id, name: 'Category A', sort_order: 2, default_base_price: 5000000, badge_color: '#67e8f9' },
     { tournament_id: data.id, name: 'Category B', sort_order: 3, default_base_price: 2000000, badge_color: '#86efac' },
     { tournament_id: data.id, name: 'Uncapped', sort_order: 4, default_base_price: 1000000, badge_color: '#fdba74' },
   ]);
+  if (catErr) throw new Error(catErr.message);
 
-  await supabase.from('auction_configurations').insert({
+  const { error: cfgErr } = await supabase.from('auction_configurations').insert({
     org_id: input.org_id,
     tournament_id: data.id,
     auction_name: `${input.name.trim()} Main Auction`,
   });
+  if (cfgErr) throw new Error(cfgErr.message);
 
   return data as TournamentRow;
 }
@@ -485,15 +491,62 @@ export async function fetchAuctionConfig(tournamentId: string): Promise<AuctionC
   return data as AuctionConfigRow | null;
 }
 
-export async function updateAuctionConfig(configId: string, patch: Partial<AuctionConfigRow>): Promise<AuctionConfigRow> {
+export async function saveOrCreateAuctionConfig(params: {
+  configId?: string | null;
+  orgId: string;
+  tournamentId: string;
+  payload: Partial<AuctionConfigRow>;
+}): Promise<AuctionConfigRow> {
+  if (params.configId) {
+    const { data, error } = await supabase
+      .from('auction_configurations')
+      .update({ ...params.payload, updated_at: new Date().toISOString() })
+      .eq('id', params.configId)
+      .select()
+      .single();
+    if (error || !data) throw new Error(error?.message || 'Failed to save auction rules');
+    return data as AuctionConfigRow;
+  }
+
   const { data, error } = await supabase
     .from('auction_configurations')
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq('id', configId)
+    .insert({
+      org_id: params.orgId,
+      tournament_id: params.tournamentId,
+      auction_name: params.payload.auction_name || 'Main Player Auction',
+      ...params.payload,
+    })
     .select()
     .single();
-  if (error || !data) throw new Error(error?.message || 'Failed to update auction rules');
+  if (error || !data) throw new Error(error?.message || 'Failed to create auction rules');
   return data as AuctionConfigRow;
+}
+
+export async function applyDefaultPurseToTeams(
+  tournamentId: string,
+  newInitialBudget: number
+): Promise<{ updatedCount: number }> {
+  const teams = await fetchTeams(tournamentId);
+  let updatedCount = 0;
+  for (const team of teams) {
+    const spent = Number(team.total_spent || 0);
+    if (newInitialBudget < spent) {
+      throw new Error(
+        `Cannot set purse below ${team.name}'s already spent amount (${spent}).`
+      );
+    }
+    const { error } = await supabase
+      .from('auction_teams')
+      .update({
+        initial_budget: newInitialBudget,
+        remaining_purse: newInitialBudget - spent,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', team.id);
+    if (error) throw new Error(error.message);
+    updatedCount++;
+  }
+  return { updatedCount };
 }
 
 export async function fetchAuctionSessions(tournamentId: string): Promise<AuctionSessionRow[]> {

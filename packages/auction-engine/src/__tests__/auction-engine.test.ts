@@ -75,6 +75,14 @@ test('Opening bid starts at player base price and subsequent bids follow tiered 
   const mega = getMinimumNextBid(50_000_000, 2_000_000, 30, DEFAULT_AUCTION_RULES);
   assert.equal(mega.requiredIncrement, 2_500_000);
   assert.equal(mega.requiredMinBid, 52_500_000);
+
+  const flat = getMinimumNextBid(50_000_000, 2_000_000, 30, {
+    incrementMode: 'flat',
+    minBidIncrement: 500_000,
+    incrementTiers: DEFAULT_AUCTION_RULES.incrementTiers,
+  });
+  assert.equal(flat.requiredIncrement, 500_000);
+  assert.equal(flat.requiredMinBid, 50_500_000);
 });
 
 test('Validates opening and raising bids while preventing same-team outbid', () => {

@@ -73,6 +73,8 @@ export interface AuctionConfigRules {
   format: AuctionFormat;
   currency: CurrencyConfig;
   defaultBasePrice: number;
+  defaultTeamPurse?: number;
+  incrementMode?: 'flat' | 'tiered';
   minBidIncrement: number;
   incrementTiers: IncrementTier[];
   maxBidCap: number | null;
@@ -194,6 +196,8 @@ export const DEFAULT_AUCTION_RULES: AuctionConfigRules = {
     notation: 'indian_cr_lakh',
   },
   defaultBasePrice: 2000000, // ₹20L
+  defaultTeamPurse: 100000000, // ₹10 Cr
+  incrementMode: 'tiered',
   minBidIncrement: 500000, // ₹5L
   incrementTiers: [
     { upToAmount: 10000000, increment: 500000 },   // Up to ₹1 Cr -> +₹5L

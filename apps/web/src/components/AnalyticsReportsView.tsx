@@ -43,6 +43,9 @@ export function AnalyticsReportsView({
 }: AnalyticsReportsViewProps) {
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
+  const [bidHistory, setBidHistory] = useState<
+    { amount: number; bid_source: string; status: string; created_at: string; player: { full_name: string } | null; team: { short_code: string } | null }[]
+  >([]);
 
   useEffect(() => {
     if (!tournamentId) return;
@@ -63,6 +66,22 @@ export function AnalyticsReportsView({
       .limit(30)
       .then(({ data }) => {
         if (data) setAuditLogs(data as AuditLogRow[]);
+      });
+
+    supabase
+      .from('auction_sessions')
+      .select('id')
+      .eq('tournament_id', tournamentId)
+      .then(async ({ data: sRows }) => {
+        const sIds = (sRows || []).map((s) => s.id);
+        if (sIds.length === 0) return;
+        const { data: bRows } = await supabase
+          .from('auction_bids')
+          .select('amount, bid_source, status, created_at, player:auction_players(full_name), team:auction_teams(short_code)')
+          .in('session_id', sIds)
+          .order('created_at', { ascending: false })
+          .limit(500);
+        if (bRows) setBidHistory(bRows as unknown as typeof bidHistory);
       });
   }, [tournamentId]);
 
@@ -129,9 +148,19 @@ export function AnalyticsReportsView({
       return;
     }
 
+    const bidRows = bidHistory.map((b) => ({
+      Player: b.player?.full_name || 'Unknown',
+      Team: b.team?.short_code || 'TEAM',
+      Amount: Number(b.amount),
+      Source: b.bid_source,
+      Status: b.status,
+      Timestamp: b.created_at,
+    }));
+
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Player Sales');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(teamRows), 'Team Purses');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bidRows), 'Bidding History');
     XLSX.writeFile(wb, `${tournamentName || 'auction'}-report.xlsx`);
   };
 

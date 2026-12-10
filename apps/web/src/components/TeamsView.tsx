@@ -29,6 +29,7 @@ interface TeamsViewProps {
   categories: PlayerCategoryRow[];
   registrations: RegistrationWithPlayer[];
   currency: CurrencyConfig;
+  defaultPurse?: number;
   onRefresh: () => Promise<void>;
 }
 
@@ -39,12 +40,16 @@ export function TeamsView({
   categories,
   registrations,
   currency,
+  defaultPurse = 100000000,
   onRefresh,
 }: TeamsViewProps) {
   const [name, setName] = useState('');
   const [shortCode, setShortCode] = useState('');
   const [primaryColor, setPrimaryColor] = useState('#0284c7');
-  const [initialBudget, setInitialBudget] = useState('100000000'); // 10 Cr default
+  const [initialBudget, setInitialBudget] = useState(String(defaultPurse));
+  const [squadCountsMap, setSquadCountsMap] = useState<
+    Record<string, { squadCount: number; overseasCount: number }>
+  >({});
   const [minSquad, setMinSquad] = useState('15');
   const [maxSquad, setMaxSquad] = useState('22');
   const [maxOverseas, setMaxOverseas] = useState('8');
@@ -65,6 +70,31 @@ export function TeamsView({
       setSelectedTeamId(selectedTeam.id);
     }
   }, [teams, selectedTeam, selectedTeamId]);
+
+  useEffect(() => {
+    setInitialBudget(String(defaultPurse));
+  }, [defaultPurse]);
+
+  useEffect(() => {
+    if (!tournamentId) {
+      setSquadCountsMap({});
+      return;
+    }
+    supabase
+      .from('auction_squads')
+      .select('team_id, is_overseas')
+      .eq('tournament_id', tournamentId)
+      .then(({ data }) => {
+        const next: Record<string, { squadCount: number; overseasCount: number }> = {};
+        for (const row of data || []) {
+          const cur = next[row.team_id] || { squadCount: 0, overseasCount: 0 };
+          cur.squadCount += 1;
+          if (row.is_overseas) cur.overseasCount += 1;
+          next[row.team_id] = cur;
+        }
+        setSquadCountsMap(next);
+      });
+  }, [tournamentId, teams]);
 
   useEffect(() => {
     if (!selectedTeam) {
@@ -331,6 +361,7 @@ export function TeamsView({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {teams.map((t) => {
+                  const counts = squadCountsMap[t.id] || { squadCount: 0, overseasCount: 0 };
                   const summary = computeTeamPurseSummary(
                     {
                       id: t.id,
@@ -343,8 +374,8 @@ export function TeamsView({
                       maxSquadSize: t.max_squad_size,
                       maxOverseas: t.max_overseas,
                       rtmRemaining: t.rtm_remaining,
-                      squadCount: 0,
-                      overseasCount: 0,
+                      squadCount: counts.squadCount,
+                      overseasCount: counts.overseasCount,
                       categoryCounts: {},
                       categoryLimits: t.category_limits || {},
                     },

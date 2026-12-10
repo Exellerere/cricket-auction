@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import * as XLSX from 'xlsx';
 import {
   createAndRegisterPlayer,
   uploadAuctionMedia,
@@ -12,6 +11,11 @@ import {
   type RegistrationWithPlayer,
   type TeamRow,
 } from '@/lib/auction-api';
+import {
+  parsePlayersSpreadsheet,
+  commitParsedPlayersBatch,
+  downloadPlayersExcelTemplate,
+} from '@/lib/spreadsheet-import';
 import { supabase } from '@/lib/supabase';
 import { formatAuctionCurrency, type CurrencyConfig } from '@auction/engine';
 import { ComicIcon } from './ComicIcons';
@@ -124,7 +128,7 @@ export function PlayersView({
     }
   };
 
-  // Real CSV / Excel Bulk Import via xlsx
+  // Real CSV / Excel Bulk Import via shared spreadsheet-import helper
   const handleBulkFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !activeOrg || !tournamentId) return;
@@ -132,65 +136,17 @@ export function PlayersView({
     setError(null);
     setBulkStatus('Parsing spreadsheet...');
     try {
-      const buf = await file.arrayBuffer();
-      const workbook = XLSX.read(buf, { type: 'array' });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
-
-      let imported = 0;
-      let skippedDupes = 0;
-      const existingFps = new Set(registrations.map((r) => r.player.duplicate_fingerprint).filter(Boolean));
-
-      for (const row of rows) {
-        const nameVal = String(row.full_name || row.Name || row.name || row.player_name || '').trim();
-        if (!nameVal) continue;
-        const natVal = String(row.nationality || row.Nationality || row.country || 'India').trim();
-        const ageNum = row.age || row.Age ? Number(row.age || row.Age) : null;
-        const fp = buildDuplicateFingerprint(nameVal, natVal, ageNum);
-        if (existingFps.has(fp)) {
-          skippedDupes++;
-          continue;
-        }
-        existingFps.add(fp);
-
-        const roleRaw = String(row.primary_role || row.Role || row.role || 'batsman').toLowerCase();
-        const primary_role: 'batsman' | 'bowler' | 'all_rounder' | 'wicketkeeper' = roleRaw.includes('keep')
-          ? 'wicketkeeper'
-          : roleRaw.includes('all')
-          ? 'all_rounder'
-          : roleRaw.includes('bowl')
-          ? 'bowler'
-          : 'batsman';
-
-        const catVal = String(row.category || row.Category || categories[0]?.name || 'Standard').trim();
-        const matchedCat = categories.find((c) => c.name.toLowerCase() === catVal.toLowerCase());
-        const priceVal = Number(row.base_price || row.BasePrice || matchedCat?.default_base_price || 2000000);
-        const originVal =
-          String(row.origin || row.Origin || '').toLowerCase() === 'overseas' ||
-          (natVal.toLowerCase() !== 'india' && String(row.origin || '').toLowerCase() !== 'domestic')
-            ? 'overseas'
-            : 'domestic';
-
-        await createAndRegisterPlayer({
-          org_id: activeOrg.id,
-          tournament_id: tournamentId,
-          full_name: nameVal,
-          age: ageNum,
-          nationality: natVal,
-          batting_style: String(row.batting_style || 'right').toLowerCase().includes('left') ? 'left' : 'right',
-          bowling_style: String(row.bowling_style || 'medium'),
-          primary_role,
-          is_wicketkeeper: primary_role === 'wicketkeeper' || Boolean(row.is_wicketkeeper),
-          player_origin: originVal,
-          category_id: matchedCat?.id || null,
-          category_name: matchedCat?.name || catVal,
-          base_price: Number.isFinite(priceVal) ? priceVal : 2000000,
-        });
-        imported++;
-      }
-
+      const parsed = await parsePlayersSpreadsheet(file, registrations, categories);
+      const res = await commitParsedPlayersBatch({
+        orgId: activeOrg.id,
+        tournamentId,
+        parsedPlayers: parsed,
+        existingCategories: categories,
+      });
       await onRefresh();
-      setBulkStatus(`Bulk import complete: ${imported} added, ${skippedDupes} duplicates skipped.`);
+      setBulkStatus(
+        `Bulk import complete: ${res.importedCount} added, ${res.skippedDuplicates} duplicates skipped.`
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Bulk import failed');
     } finally {
@@ -251,36 +207,6 @@ export function PlayersView({
     }
   };
 
-  const downloadSampleTemplate = () => {
-    const ws = XLSX.utils.json_to_sheet([
-      {
-        full_name: 'Aarav Patel',
-        age: 23,
-        nationality: 'India',
-        batting_style: 'right',
-        bowling_style: 'fast_medium',
-        primary_role: 'batsman',
-        origin: 'domestic',
-        category: 'Marquee',
-        base_price: 10000000,
-      },
-      {
-        full_name: 'Liam Carter',
-        age: 27,
-        nationality: 'Australia',
-        batting_style: 'left',
-        bowling_style: 'fast',
-        primary_role: 'all_rounder',
-        origin: 'overseas',
-        category: 'Category A',
-        base_price: 5000000,
-      },
-    ]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Players');
-    XLSX.writeFile(wb, 'auction-players-template.xlsx');
-  };
-
   return (
     <div className="space-y-6">
       <div className="comic-card-green bg-[#86efac] comic-halftone-green p-5 text-slate-950 flex flex-wrap items-center justify-between gap-3">
@@ -299,7 +225,7 @@ export function PlayersView({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={downloadSampleTemplate}
+            onClick={downloadPlayersExcelTemplate}
             className="comic-button px-3 py-2 rounded-xl bg-white text-slate-950 font-comic text-xs"
           >
             SAMPLE XLSX TEMPLATE

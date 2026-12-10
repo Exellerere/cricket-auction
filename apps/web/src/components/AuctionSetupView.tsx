@@ -2,7 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  updateAuctionConfig,
+  saveOrCreateAuctionConfig,
+  applyDefaultPurseToTeams,
+  createOrganisation,
+  createTournament,
   createAuctionSessionWithQueue,
   type OrganisationRow,
   type AuctionConfigRow,
@@ -10,7 +13,18 @@ import {
   type PlayerCategoryRow,
   type RegistrationWithPlayer,
 } from '@/lib/auction-api';
-import type { AuctionOrderMode } from '@auction/engine';
+import {
+  parsePlayersSpreadsheet,
+  commitParsedPlayersBatch,
+  downloadPlayersExcelTemplate,
+  type ParsedSpreadsheetPlayer,
+} from '@/lib/spreadsheet-import';
+import {
+  formatAuctionCurrency,
+  type AuctionOrderMode,
+  type CurrencyConfig,
+  type IncrementTier,
+} from '@auction/engine';
 import { ComicIcon } from './ComicIcons';
 
 interface AuctionSetupViewProps {
@@ -20,9 +34,18 @@ interface AuctionSetupViewProps {
   sessions: AuctionSessionRow[];
   categories: PlayerCategoryRow[];
   registrations: RegistrationWithPlayer[];
+  userEmail: string | null;
+  onOpenAuth: () => void;
+  onWorkspaceCreated?: (orgId: string, tournamentId: string) => void;
   onSelectSessionAndLaunch: (sessionId: string) => void;
   onRefresh: () => Promise<void>;
 }
+
+const DEFAULT_TIERS: IncrementTier[] = [
+  { upToAmount: 10000000, increment: 500000 },
+  { upToAmount: 50000000, increment: 1000000 },
+  { upToAmount: null, increment: 2500000 },
+];
 
 export function AuctionSetupView({
   activeOrg,
@@ -31,6 +54,9 @@ export function AuctionSetupView({
   sessions,
   categories,
   registrations,
+  userEmail,
+  onOpenAuth,
+  onWorkspaceCreated,
   onSelectSessionAndLaunch,
   onRefresh,
 }: AuctionSetupViewProps) {
@@ -39,7 +65,14 @@ export function AuctionSetupView({
   const [currencyCode, setCurrencyCode] = useState('INR');
   const [currencySymbol, setCurrencySymbol] = useState('₹');
   const [currencyNotation, setCurrencyNotation] = useState<'indian_cr_lakh' | 'compact' | 'standard'>('indian_cr_lakh');
-  const [minBidIncrement, setMinBidIncrement] = useState('500000');
+
+  // Total Purse & Increment Per Bid Settings
+  const [defaultTeamPurse, setDefaultTeamPurse] = useState('100000000'); // 10 Cr
+  const [applyPurseToExisting, setApplyPurseToExisting] = useState(false);
+  const [incrementMode, setIncrementMode] = useState<'flat' | 'tiered'>('tiered');
+  const [minBidIncrement, setMinBidIncrement] = useState('500000'); // 5 L
+  const [incrementTiers, setIncrementTiers] = useState<IncrementTier[]>(DEFAULT_TIERS);
+
   const [maxBidCap, setMaxBidCap] = useState('');
   const [timerSeconds, setTimerSeconds] = useState('20');
   const [resetOnBidSeconds, setResetOnBidSeconds] = useState('15');
@@ -48,6 +81,15 @@ export function AuctionSetupView({
   const [enforceMinSquadReserve, setEnforceMinSquadReserve] = useState(true);
   const [unsoldPolicy, setUnsoldPolicy] = useState<'single_reauction' | 'unlimited_reauction' | 'no_reauction'>('single_reauction');
   const [orderMode, setOrderMode] = useState<AuctionOrderMode>('category_wise');
+
+  // Quick Bootstrap Workspace when user hasn't created an Org/Tournament yet
+  const [quickOrgName, setQuickOrgName] = useState('My Cricket League');
+  const [quickTournamentName, setQuickTournamentName] = useState('Season 1 Premier Cup');
+
+  // Excel Bulk Player Upload directly in Setup
+  const [parsedPreview, setParsedPreview] = useState<ParsedSpreadsheetPlayer[]>([]);
+  const [importingExcel, setImportingExcel] = useState(false);
+
   const [sessionTitle, setSessionTitle] = useState('Season Auction Session 1');
   const [isMockSession, setIsMockSession] = useState(false);
 
@@ -62,7 +104,14 @@ export function AuctionSetupView({
     setCurrencyCode(config.currency_code);
     setCurrencySymbol(config.currency_symbol);
     setCurrencyNotation(config.currency_notation);
+    setDefaultTeamPurse(String(config.default_team_purse ?? 100000000));
+    setIncrementMode(config.increment_mode || 'tiered');
     setMinBidIncrement(String(config.min_bid_increment));
+    setIncrementTiers(
+      Array.isArray(config.increment_tiers) && config.increment_tiers.length > 0
+        ? config.increment_tiers
+        : DEFAULT_TIERS
+    );
     setMaxBidCap(config.max_bid_cap ? String(config.max_bid_cap) : '');
     setTimerSeconds(String(config.timer_seconds));
     setResetOnBidSeconds(String(config.reset_on_bid_seconds));
@@ -73,40 +122,189 @@ export function AuctionSetupView({
     setOrderMode(config.order_mode);
   }, [config]);
 
+  const currencyPreview: CurrencyConfig = {
+    code: (currencyCode as CurrencyConfig['code']) || 'INR',
+    symbol: currencySymbol || '₹',
+    notation: currencyNotation,
+  };
+
+  const ensureOrgAndTournament = async (): Promise<{ orgId: string; trnId: string }> => {
+    let orgId = activeOrg?.id || '';
+    let trnId = tournamentId || '';
+
+    if (!orgId) {
+      const org = await createOrganisation({
+        name: quickOrgName.trim() || 'My Cricket League',
+      });
+      orgId = org.id;
+    }
+
+    if (!trnId) {
+      const trn = await createTournament({
+        org_id: orgId,
+        name: quickTournamentName.trim() || 'Season 1 Premier Cup',
+      });
+      trnId = trn.id;
+    }
+
+    if (orgId !== activeOrg?.id || trnId !== tournamentId) {
+      onWorkspaceCreated?.(orgId, trnId);
+    }
+
+    return { orgId, trnId };
+  };
+
   const handleSaveRules = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!config) return;
+    if (!userEmail) {
+      setError('Please sign in first to save auction rules to your cloud workspace.');
+      onOpenAuth();
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setStatusMsg(null);
     try {
-      await updateAuctionConfig(config.id, {
-        auction_name: auctionName,
-        format,
-        currency_code: currencyCode,
-        currency_symbol: currencySymbol,
-        currency_notation: currencyNotation,
-        min_bid_increment: Math.max(1, Number(minBidIncrement) || 500000),
-        max_bid_cap: maxBidCap ? Number(maxBidCap) : null,
-        timer_seconds: Math.max(5, Number(timerSeconds) || 20),
-        reset_on_bid_seconds: Math.max(3, Number(resetOnBidSeconds) || 15),
-        allow_team_rep_bidding: allowTeamRepBidding,
-        allow_rtm: allowRtm,
-        enforce_min_squad_reserve: enforceMinSquadReserve,
-        unsold_round_policy: unsoldPolicy,
-        order_mode: orderMode,
+      const { orgId, trnId } = await ensureOrgAndTournament();
+
+      const cleanedTiers = incrementTiers
+        .map((t) => ({
+          upToAmount: t.upToAmount !== null && t.upToAmount > 0 ? Number(t.upToAmount) : null,
+          increment: Math.max(1, Number(t.increment) || 500000),
+        }))
+        .sort((a, b) => {
+          if (a.upToAmount === null) return 1;
+          if (b.upToAmount === null) return -1;
+          return a.upToAmount - b.upToAmount;
+        });
+
+      const purseVal = Math.max(0, Number(defaultTeamPurse) || 100000000);
+      const flatIncVal = Math.max(1, Number(minBidIncrement) || 500000);
+
+      // Look up any auto-created config if tournament was just bootstrapped
+      let targetConfigId = config?.id || null;
+      if (!targetConfigId && !tournamentId) {
+        const { fetchAuctionConfig } = await import('@/lib/auction-api');
+        const createdCfg = await fetchAuctionConfig(trnId);
+        targetConfigId = createdCfg?.id || null;
+      }
+
+      await saveOrCreateAuctionConfig({
+        configId: targetConfigId,
+        orgId,
+        tournamentId: trnId,
+        payload: {
+          auction_name: auctionName.trim() || 'Main Player Auction',
+          format,
+          currency_code: currencyCode,
+          currency_symbol: currencySymbol,
+          currency_notation: currencyNotation,
+          default_team_purse: purseVal,
+          increment_mode: incrementMode,
+          min_bid_increment: flatIncVal,
+          increment_tiers: cleanedTiers.length > 0 ? cleanedTiers : DEFAULT_TIERS,
+          max_bid_cap: maxBidCap ? Number(maxBidCap) : null,
+          timer_seconds: Math.max(5, Math.min(300, Number(timerSeconds) || 20)),
+          reset_on_bid_seconds: Math.max(3, Math.min(120, Number(resetOnBidSeconds) || 15)),
+          allow_team_rep_bidding: allowTeamRepBidding,
+          allow_rtm: allowRtm,
+          enforce_min_squad_reserve: enforceMinSquadReserve,
+          unsold_round_policy: unsoldPolicy,
+          order_mode: orderMode,
+        },
       });
+
+      let appliedTeamsCount = 0;
+      if (applyPurseToExisting) {
+        const res = await applyDefaultPurseToTeams(trnId, purseVal);
+        appliedTeamsCount = res.updatedCount;
+      }
+
       await onRefresh();
-      setStatusMsg('Auction rules engine configuration saved!');
+      setStatusMsg(
+        `Auction rules saved! Total Purse: ${formatAuctionCurrency(purseVal, currencyPreview)} (${
+          incrementMode === 'flat'
+            ? `Flat +${formatAuctionCurrency(flatIncVal, currencyPreview)}/bid`
+            : `${cleanedTiers.length} increment tiers`
+        })${appliedTeamsCount > 0 ? ` • Updated ${appliedTeamsCount} existing teams.` : ''}`
+      );
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to save rules');
+      setError(err instanceof Error ? err.message : 'Failed to save auction rules');
     } finally {
       setSaving(false);
     }
   };
 
+  const handleExcelSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setStatusMsg(null);
+    try {
+      const parsed = await parsePlayersSpreadsheet(
+        file,
+        registrations,
+        categories,
+        Number(config?.default_base_price || 2000000)
+      );
+      if (parsed.length === 0) {
+        setError('No player rows found. Ensure your Excel/CSV has a "Player Name" or "Name" column.');
+      } else {
+        setParsedPreview(parsed);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to parse Excel/CSV file');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmExcelImport = async () => {
+    if (!userEmail) {
+      setError('Please sign in first to import players.');
+      onOpenAuth();
+      return;
+    }
+    if (parsedPreview.length === 0) return;
+    setImportingExcel(true);
+    setError(null);
+    setStatusMsg(null);
+    try {
+      const { orgId, trnId } = await ensureOrgAndTournament();
+      const result = await commitParsedPlayersBatch({
+        orgId,
+        tournamentId: trnId,
+        parsedPlayers: parsedPreview,
+        existingCategories: categories,
+      });
+      setParsedPreview([]);
+      await onRefresh();
+      setStatusMsg(
+        `Excel import complete: ${result.importedCount} players added${
+          result.skippedDuplicates > 0 ? `, ${result.skippedDuplicates} duplicates skipped` : ''
+        }${
+          result.createdCategories.length > 0
+            ? `, created categories: ${result.createdCategories.join(', ')}`
+            : ''
+        }.`
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to import Excel players');
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   const handleCreateSession = async () => {
-    if (!activeOrg || !tournamentId || !config) return;
+    if (!userEmail) {
+      onOpenAuth();
+      return;
+    }
+    if (!activeOrg || !tournamentId || !config) {
+      setError('Please click "Save Auction Rules" first to initialize your tournament configuration.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -136,13 +334,28 @@ export function AuctionSetupView({
             <ComicIcon name="setup" size={26} />
           </span>
           <div>
-            <h2 className="font-comic text-2xl uppercase">AUCTION RULES ENGINE & QUEUE SETUP</h2>
+            <h2 className="font-comic text-2xl uppercase">AUCTION RULES ENGINE, PURSE & BULK SETUP</h2>
             <p className="font-bebas text-sm text-slate-800">
-              CONFIGURABLE INCREMENTS • TIMERS • RTM • MIN SQUAD RESERVE • MOCK / LIVE SESSIONS
+              TOTAL PURSE • INCREMENT PER BID • TIMERS • EXCEL PLAYER IMPORT • QUEUE LAUNCH
             </p>
           </div>
         </div>
       </div>
+
+      {!userEmail && (
+        <div className="p-4 rounded-2xl bg-[#FEF08A] border-3 border-black text-slate-950 flex flex-wrap items-center justify-between gap-3 shadow-[4px_4px_0px_#000]">
+          <p className="font-bold text-xs">
+            Sign in to save auction rules, upload your player Excel sheet, and launch live sessions.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="comic-button px-4 py-2 rounded-xl bg-[#0284c7] text-white font-comic text-xs"
+          >
+            SIGN IN NOW
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-2xl bg-rose-500 text-white border-2 border-black font-bold text-xs shadow-[3px_3px_0px_#000]">
@@ -164,6 +377,34 @@ export function AuctionSetupView({
           <h3 className="font-comic text-lg uppercase border-b-2 border-black dark:border-slate-700 pb-2">
             AUCTION CONFIGURATION ENGINE
           </h3>
+
+          {userEmail && (!activeOrg || !tournamentId) && (
+            <div className="p-3 rounded-2xl bg-cyan-100 dark:bg-slate-800 border-2 border-black space-y-2">
+              <p className="font-comic text-xs uppercase text-slate-950 dark:text-cyan-300">
+                QUICK WORKSPACE BOOTSTRAP (WILL AUTO-CREATE ON SAVE)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {!activeOrg && (
+                  <input
+                    type="text"
+                    value={quickOrgName}
+                    onChange={(e) => setQuickOrgName(e.target.value)}
+                    placeholder="Organisation Name"
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border-2 border-black text-xs font-bold"
+                  />
+                )}
+                {!tournamentId && (
+                  <input
+                    type="text"
+                    value={quickTournamentName}
+                    onChange={(e) => setQuickTournamentName(e.target.value)}
+                    placeholder="Tournament Name"
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border-2 border-black text-xs font-bold"
+                  />
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -191,55 +432,176 @@ export function AuctionSetupView({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block font-bebas text-[11px] uppercase mb-1">Currency</label>
-              <select
-                value={currencyCode}
-                onChange={(e) => {
-                  const code = e.target.value;
-                  setCurrencyCode(code);
-                  if (code === 'INR') {
-                    setCurrencySymbol('₹');
-                    setCurrencyNotation('indian_cr_lakh');
-                  } else if (code === 'USD') {
-                    setCurrencySymbol('$');
-                    setCurrencyNotation('compact');
-                  } else if (code === 'GBP') {
-                    setCurrencySymbol('£');
-                    setCurrencyNotation('compact');
-                  } else {
-                    setCurrencySymbol('');
-                    setCurrencyNotation('standard');
-                  }
-                }}
-                className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border-2 border-black text-xs font-bold"
-              >
-                <option value="INR">INR (₹ Cr/L)</option>
-                <option value="USD">USD ($)</option>
-                <option value="GBP">GBP (£)</option>
-                <option value="PTS">Points</option>
-              </select>
+          {/* Total Purse & Currency */}
+          <div className="p-3.5 rounded-2xl bg-white/90 dark:bg-slate-800 border-2 border-black space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block font-comic text-[11px] uppercase mb-1">
+                  Total Purse Per Team ({currencySymbol})
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  value={defaultTeamPurse}
+                  onChange={(e) => setDefaultTeamPurse(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border-2 border-black text-xs font-mono font-bold"
+                />
+                <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                  Formatted Purse: {formatAuctionCurrency(Number(defaultTeamPurse) || 0, currencyPreview)}
+                </span>
+              </div>
+
+              <div>
+                <label className="block font-bebas text-[11px] uppercase mb-1">Currency</label>
+                <select
+                  value={currencyCode}
+                  onChange={(e) => {
+                    const code = e.target.value;
+                    setCurrencyCode(code);
+                    if (code === 'INR') {
+                      setCurrencySymbol('₹');
+                      setCurrencyNotation('indian_cr_lakh');
+                    } else if (code === 'USD') {
+                      setCurrencySymbol('$');
+                      setCurrencyNotation('compact');
+                    } else if (code === 'GBP') {
+                      setCurrencySymbol('£');
+                      setCurrencyNotation('compact');
+                    } else {
+                      setCurrencySymbol('');
+                      setCurrencyNotation('standard');
+                    }
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border-2 border-black text-xs font-bold"
+                >
+                  <option value="INR">INR (₹ Cr/L)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="PTS">Points</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label className="block font-bebas text-[11px] uppercase mb-1">Fallback Increment</label>
+
+            <label className="flex items-center gap-2 text-xs font-bold">
               <input
-                type="number"
-                value={minBidIncrement}
-                onChange={(e) => setMinBidIncrement(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border-2 border-black text-xs font-mono font-bold"
+                type="checkbox"
+                checked={applyPurseToExisting}
+                onChange={(e) => setApplyPurseToExisting(e.target.checked)}
               />
+              <span>Update Total Purse for all existing teams in this tournament on Save</span>
+            </label>
+          </div>
+
+          {/* Increment Per Bid Configuration */}
+          <div className="p-3.5 rounded-2xl bg-white/90 dark:bg-slate-800 border-2 border-black space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-comic text-xs uppercase">INCREMENT PER BID RULE</span>
+              <div className="flex bg-slate-200 dark:bg-slate-900 border-2 border-black rounded-xl p-0.5 text-[11px] font-comic">
+                <button
+                  type="button"
+                  onClick={() => setIncrementMode('flat')}
+                  className={`px-2.5 py-1 rounded-lg ${
+                    incrementMode === 'flat' ? 'bg-[#0284c7] text-white' : 'text-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  FLAT INCREMENT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIncrementMode('tiered')}
+                  className={`px-2.5 py-1 rounded-lg ${
+                    incrementMode === 'tiered' ? 'bg-[#0284c7] text-white' : 'text-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  TIERED SLABS
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="block font-bebas text-[11px] uppercase mb-1">Max Bid Cap (Optional)</label>
-              <input
-                type="number"
-                placeholder="Unlimited"
-                value={maxBidCap}
-                onChange={(e) => setMaxBidCap(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border-2 border-black text-xs font-mono font-bold"
-              />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bebas text-[11px] uppercase mb-1">
+                  {incrementMode === 'flat' ? 'Increment Per Bid' : 'Fallback Increment'} ({currencySymbol})
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  value={minBidIncrement}
+                  onChange={(e) => setMinBidIncrement(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border-2 border-black text-xs font-mono font-bold"
+                />
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                  +{formatAuctionCurrency(Number(minBidIncrement) || 0, currencyPreview)} per bid
+                </span>
+              </div>
+              <div>
+                <label className="block font-bebas text-[11px] uppercase mb-1">Max Bid Cap (Optional)</label>
+                <input
+                  type="number"
+                  placeholder="Unlimited"
+                  value={maxBidCap}
+                  onChange={(e) => setMaxBidCap(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border-2 border-black text-xs font-mono font-bold"
+                />
+              </div>
             </div>
+
+            {incrementMode === 'tiered' && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bebas text-xs uppercase text-slate-700 dark:text-slate-300">
+                    Tiered Bid Slabs (leave &quot;Up To&quot; empty for top unlimited slab)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIncrementTiers((prev) => [...prev, { upToAmount: null, increment: 1000000 }])
+                    }
+                    className="comic-button px-2 py-0.5 rounded-lg bg-[#4ade80] text-slate-950 font-comic text-[10px]"
+                  >
+                    + ADD SLAB
+                  </button>
+                </div>
+                {incrementTiers.map((tier, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      type="number"
+                      placeholder="No upper limit"
+                      value={tier.upToAmount ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value === '' ? null : Number(e.target.value);
+                        setIncrementTiers((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, upToAmount: val } : row))
+                        );
+                      }}
+                      className="col-span-5 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-black text-xs font-mono"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      value={tier.increment}
+                      onChange={(e) => {
+                        const val = Math.max(1, Number(e.target.value) || 1);
+                        setIncrementTiers((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, increment: val } : row))
+                        );
+                      }}
+                      className="col-span-5 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-black text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={incrementTiers.length <= 1}
+                      onClick={() => setIncrementTiers((prev) => prev.filter((_, i) => i !== idx))}
+                      className="col-span-2 py-1.5 rounded-lg bg-rose-500 text-white border border-black font-comic text-[10px]"
+                    >
+                      DEL
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -321,15 +683,87 @@ export function AuctionSetupView({
 
           <button
             type="submit"
-            disabled={saving || !config}
+            disabled={saving}
             className="comic-button w-full py-2.5 rounded-xl bg-[#0284c7] hover:bg-sky-500 text-white font-comic text-sm uppercase"
           >
             {saving ? 'SAVING...' : 'SAVE AUCTION RULES'}
           </button>
         </form>
 
-        {/* Create & Launch Session */}
+        {/* Right Column: Excel Player Upload + Session Launch */}
         <div className="lg:col-span-5 space-y-4">
+          {/* Excel / CSV Player Upload Panel */}
+          <div className="comic-card-cyan bg-[#67e8f9] dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-3">
+            <div className="flex items-center justify-between border-b-2 border-black dark:border-slate-700 pb-2">
+              <h3 className="font-comic text-lg uppercase">UPLOAD EXCEL PLAYER SHEET</h3>
+              <button
+                type="button"
+                onClick={downloadPlayersExcelTemplate}
+                className="comic-button px-2.5 py-1 rounded-lg bg-white text-slate-950 font-comic text-[10px]"
+              >
+                SAMPLE .XLSX
+              </button>
+            </div>
+
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-300">
+              Upload `.xlsx`, `.xls`, or `.csv` containing columns like{' '}
+              <span className="font-mono">Player Name, Role, Category, Base Price, Nationality, Batting Style, Bowling Style</span>.
+            </p>
+
+            <label className="comic-button flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#FEF08A] hover:bg-yellow-200 text-slate-950 font-comic text-xs cursor-pointer">
+              <ComicIcon name="upload" size={16} />
+              <span>CHOOSE EXCEL / CSV FILE</span>
+              <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleExcelSelect} />
+            </label>
+
+            {parsedPreview.length > 0 && (
+              <div className="p-3 rounded-2xl bg-white dark:bg-slate-800 border-2 border-black space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span>
+                    Ready: {parsedPreview.filter((p) => !p.duplicate).length} new,{' '}
+                    {parsedPreview.filter((p) => p.duplicate).length} duplicates
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setParsedPreview([])}
+                    className="text-rose-600 font-comic text-[11px]"
+                  >
+                    CLEAR
+                  </button>
+                </div>
+                <div className="max-h-40 overflow-y-auto space-y-1 text-[11px]">
+                  {parsedPreview.slice(0, 25).map((p, idx) => (
+                    <div
+                      key={idx}
+                      className={`px-2 py-1 rounded border flex items-center justify-between ${
+                        p.duplicate
+                          ? 'bg-rose-50 border-rose-300 text-rose-700 line-through'
+                          : 'bg-slate-50 dark:bg-slate-900 border-black/20'
+                      }`}
+                    >
+                      <span className="font-bold truncate">
+                        {p.full_name} ({p.primary_role})
+                      </span>
+                      <span className="font-mono shrink-0">
+                        {p.category_name} • {formatAuctionCurrency(p.base_price, currencyPreview)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={importingExcel}
+                  onClick={handleConfirmExcelImport}
+                  className="comic-button w-full py-2 rounded-xl bg-[#4ade80] text-slate-950 font-comic text-xs uppercase"
+                >
+                  {importingExcel
+                    ? 'IMPORTING PLAYERS...'
+                    : `IMPORT ${parsedPreview.filter((p) => !p.duplicate).length} PLAYERS NOW`}
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="comic-card-green bg-[#86efac] dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-3">
             <h3 className="font-comic text-lg uppercase border-b-2 border-black dark:border-slate-700 pb-2">
               CREATE & LAUNCH AUCTION SESSION
@@ -357,7 +791,7 @@ export function AuctionSetupView({
             </p>
             <button
               type="button"
-              disabled={saving || !config}
+              disabled={saving}
               onClick={handleCreateSession}
               className="comic-button w-full py-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-comic text-sm uppercase"
             >

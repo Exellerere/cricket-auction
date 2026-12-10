@@ -42,7 +42,7 @@ export function getMinimumNextBid(
   currentBidAmount: number,
   basePrice: number,
   bidCount: number,
-  rules: Pick<AuctionConfigRules, 'incrementTiers' | 'minBidIncrement'>
+  rules: Pick<AuctionConfigRules, 'incrementTiers' | 'minBidIncrement' | 'incrementMode'>
 ): { requiredMinBid: number; requiredIncrement: number } {
   if (bidCount <= 0 || currentBidAmount <= 0) {
     return {
@@ -51,11 +51,14 @@ export function getMinimumNextBid(
     };
   }
 
-  const increment = getRequiredIncrement(
-    currentBidAmount,
-    rules.incrementTiers,
-    rules.minBidIncrement
-  );
+  const increment =
+    rules.incrementMode === 'flat'
+      ? Math.max(1, rules.minBidIncrement)
+      : getRequiredIncrement(
+          currentBidAmount,
+          rules.incrementTiers,
+          rules.minBidIncrement
+        );
 
   return {
     requiredMinBid: currentBidAmount + increment,
