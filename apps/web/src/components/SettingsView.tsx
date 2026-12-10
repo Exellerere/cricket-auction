@@ -1,0 +1,64 @@
+'use client';
+
+import React from 'react';
+import { useTheme } from './ThemeContext';
+import type { OrganisationRow } from '@/lib/auction-api';
+import { ComicIcon } from './ComicIcons';
+
+interface SettingsViewProps {
+  activeOrg: OrganisationRow | null;
+  activeTournamentId: string;
+}
+
+export function SettingsView({ activeOrg, activeTournamentId }: SettingsViewProps) {
+  const { theme, toggleTheme } = useTheme();
+
+  return (
+    <div className="space-y-6">
+      <div className="comic-card-blue bg-[#0284c7] comic-halftone-blue p-5 text-white flex items-center gap-3">
+        <span className="w-12 h-12 rounded-2xl bg-[#FEF08A] text-slate-950 border-2 border-black flex items-center justify-center shadow-[3px_3px_0px_#000]">
+          <ComicIcon name="settings" size={26} />
+        </span>
+        <div>
+          <h2 className="font-comic text-2xl uppercase">PLATFORM SETTINGS & INTEGRATION</h2>
+          <p className="font-bebas text-sm text-cyan-100">
+            APPEARANCE • SAAS PLAN • FUTURE CRICKETLIVE API CONTRACT
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="comic-card-yellow bg-[#FEF08A] dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-3">
+          <h3 className="font-comic text-lg uppercase border-b-2 border-black dark:border-slate-700 pb-2">
+            THEME & DISPLAY PREFERENCES
+          </h3>
+          <p className="text-xs font-bold">
+            Current Theme: <span className="uppercase">{theme}</span> (matches CricketLive light comic canvas & dark navy theme).
+          </p>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="comic-button px-4 py-2 rounded-xl bg-white text-slate-950 font-comic text-xs"
+          >
+            SWITCH TO {theme === 'dark' ? 'LIGHT MODE' : 'DARK MODE'}
+          </button>
+        </div>
+
+        <div className="comic-card-green bg-[#86efac] dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-2">
+          <h3 className="font-comic text-lg uppercase border-b-2 border-black dark:border-slate-700 pb-2">
+            COMMERCIAL SAAS & CRICKETLIVE BRIDGE
+          </h3>
+          <p className="text-xs font-bold">
+            Active Plan: <span className="uppercase">{activeOrg?.plan_id || 'FREE'}</span>
+          </p>
+          <p className="text-xs">
+            Versioned CricketLive integration contract endpoint:{' '}
+            <code className="px-1.5 py-0.5 rounded bg-white text-slate-950 border border-black font-mono text-[11px]">
+              /api/v1/integration/tournaments/{activeTournamentId || ':id'}
+            </code>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
