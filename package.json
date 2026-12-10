@@ -1,0 +1,20 @@
+{
+  "name": "cricket-auction-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Commercial Cricket Auction Management Platform - Multi-Org SaaS & Real-Time Auction Engine",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@auction/web",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "deploy": "npx vercel deploy --prod --yes"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

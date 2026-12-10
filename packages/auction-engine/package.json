@@ -1,0 +1,19 @@
+{
+  "name": "@auction/engine",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Pure TypeScript Cricket Auction Rules Engine, Purse Calculator, Queue State Machine, and Validation",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "npx tsx --test \"src/__tests__/**/*.test.ts\"",
+    "test:stress": "npx tsx \"src/__tests__/stress-auction.ts\""
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "tsx": "^4.23.15"
+  }
+}

@@ -1,0 +1,217 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #bae6fd; /* Vibrant comic sky blue canvas */
+  --foreground: #09090b;
+}
+
+.dark {
+  --background: #0f172a;
+  --foreground: #f8fafc;
+}
+
+body {
+  color: var(--foreground);
+  background-color: var(--background);
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  font-size-adjust: from-font;
+  overscroll-behavior: none;
+  overscroll-behavior-y: contain;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+/* Comic Pop-Art Display Typography */
+.font-comic {
+  font-family: var(--font-display), Impact, sans-serif;
+  letter-spacing: 0.04em;
+  font-size-adjust: cap-height from-font;
+}
+
+.font-bebas {
+  font-family: var(--font-condensed), var(--font-sans), sans-serif;
+  letter-spacing: 0.03em;
+  font-weight: 700;
+  font-size-adjust: from-font;
+}
+
+.font-mono {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+.comic-button > span {
+  text-box: trim-both cap alphabetic;
+}
+
+/* Vibrant Multicolor Halftone Background Patterns (Exact CricketLive Parity) */
+.comic-halftone-sky {
+  background-color: #bae6fd;
+  background-image: radial-gradient(rgba(2, 132, 199, 0.25) 2px, transparent 2px);
+  background-size: 10px 10px;
+}
+
+.comic-halftone-yellow {
+  background-color: #fef08a;
+  background-image: radial-gradient(rgba(234, 179, 8, 0.4) 1.5px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.comic-halftone-cyan {
+  background-color: #67e8f9;
+  background-image: radial-gradient(rgba(8, 145, 178, 0.35) 1.5px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.comic-halftone-orange {
+  background-color: #fdba74;
+  background-image: radial-gradient(rgba(234, 88, 12, 0.35) 1.5px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.comic-halftone-green {
+  background-color: #86efac;
+  background-image: radial-gradient(rgba(22, 163, 74, 0.35) 1.5px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.comic-halftone-blue {
+  background-color: #38bdf8;
+  background-image: radial-gradient(rgba(29, 78, 216, 0.3) 1.5px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+/* Comic Pop Hard 3D Borders & Colored Drop Shadows */
+.comic-card-blue {
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0px #1e3a8a;
+  border-radius: 1.25rem;
+}
+
+.comic-card-cyan {
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0px #0891b2;
+  border-radius: 1.25rem;
+}
+
+.comic-card-orange {
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0px #c2410c;
+  border-radius: 1.25rem;
+}
+
+.comic-card-yellow {
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0px #b45309;
+  border-radius: 1.25rem;
+}
+
+.comic-card-green {
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0px #15803d;
+  border-radius: 1.25rem;
+}
+
+.comic-card-lavender {
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0px #4338ca;
+  border-radius: 1.25rem;
+}
+
+.comic-button {
+  border: 2.5px solid #000000;
+  box-shadow: 3.5px 3.5px 0px #000000;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  user-select: none;
+}
+
+.comic-button:hover:not(:disabled) {
+  transform: translate(-1.5px, -1.5px);
+  box-shadow: 5px 5px 0px #000000;
+}
+
+.comic-button:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #000000;
+}
+
+.comic-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 3D Comic Text Shadows */
+.comic-text-shadow {
+  text-shadow: 3px 3px 0px #000000, -1px -1px 0px #000000, 1px -1px 0px #000000, -1px 1px 0px #000000;
+}
+
+.comic-text-shadow-sm {
+  text-shadow: 2px 2px 0px #000000;
+}
+
+.comic-title-3d {
+  font-family: var(--font-display), Impact, sans-serif;
+  letter-spacing: 0.05em;
+  color: #fde047;
+  text-shadow:
+    4px 4px 0px #000000,
+    -2px -2px 0px #000000,
+    2px -2px 0px #000000,
+    -2px 2px 0px #000000,
+    2px 2px 0px #000000;
+}
+
+/* Safe-area insets */
+.safe-top    { padding-top: max(env(safe-area-inset-top), 0px); }
+.safe-bottom { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
+.safe-left   { padding-left: max(env(safe-area-inset-left), 0px); }
+.safe-right  { padding-right: max(env(safe-area-inset-right), 0px); }
+
+@media (max-width: 640px) {
+  .comic-card-blue,
+  .comic-card-cyan,
+  .comic-card-orange,
+  .comic-card-yellow,
+  .comic-card-green,
+  .comic-card-lavender {
+    border-width: 2.5px;
+    box-shadow: 3.5px 3.5px 0px #000000 !important;
+    border-radius: 1rem;
+  }
+
+  .comic-button {
+    border-width: 2px;
+    box-shadow: 2.5px 2.5px 0px #000000;
+  }
+}
+
+.tabular-numbers {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #bae6fd;
+  border-left: 2px solid #000000;
+}
+::-webkit-scrollbar-thumb {
+  background: #0284c7;
+  border: 1.5px solid #000000;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #0369a1;
+}

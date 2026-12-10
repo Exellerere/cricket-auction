@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js
+apps/web/.next/
+apps/web/out/
+apps/web/tsconfig.tsbuildinfo
+packages/*/dist/
+
+# Environment & Secrets (NEVER COMMIT)
+.env
+.env.local
+.env.*.local
+apps/web/.env
+apps/web/.env.local
+apps/web/.env.*.local
+
+# Vercel
+.vercel
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
