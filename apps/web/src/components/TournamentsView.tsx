@@ -8,9 +8,9 @@ import {
   type TournamentRow,
   type PlayerCategoryRow,
 } from '@/lib/auction-api';
-import { supabase } from '@/lib/supabase';
-import { formatAuctionCurrency, type CurrencyConfig } from '@auction/engine';
+import { type CurrencyConfig } from '@auction/engine';
 import { ComicIcon } from './ComicIcons';
+import { CategoryManager } from './CategoryManager';
 
 interface TournamentsViewProps {
   activeOrg: OrganisationRow | null;
@@ -19,7 +19,7 @@ interface TournamentsViewProps {
   categories: PlayerCategoryRow[];
   currency: CurrencyConfig;
   onSelectTournament: (tournamentId: string) => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: (overrideOrgId?: string, overrideTrnId?: string) => Promise<void>;
 }
 
 export function TournamentsView({
@@ -40,11 +40,6 @@ export function TournamentsView({
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Custom Category Creator
-  const [catName, setCatName] = useState('');
-  const [catBasePrice, setCatBasePrice] = useState('2000000');
-  const [catColor, setCatColor] = useState('#fde047');
 
   const handleCreateTournament = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,32 +71,12 @@ export function TournamentsView({
       setEndDate('');
       setDescription('');
       setLogoFile(null);
-      await onRefresh();
+      await onRefresh(activeOrg.id, created.id);
       onSelectTournament(created.id);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create tournament');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeTournamentId || !catName.trim()) return;
-    setError(null);
-    try {
-      const { error: catErr } = await supabase.from('auction_player_categories').insert({
-        tournament_id: activeTournamentId,
-        name: catName.trim(),
-        sort_order: categories.length + 1,
-        default_base_price: Math.max(0, Number(catBasePrice) || 0),
-        badge_color: catColor,
-      });
-      if (catErr) throw new Error(catErr.message);
-      setCatName('');
-      await onRefresh();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to add category');
     }
   };
 
@@ -267,56 +242,12 @@ export function TournamentsView({
 
           {/* Custom Player Categories */}
           {activeTournamentId && (
-            <div className="comic-card-green bg-[#86efac] dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-3">
-              <h3 className="font-comic text-lg uppercase border-b-2 border-black dark:border-slate-700 pb-2">
-                CUSTOM PLAYER CATEGORIES & BASE PRICES
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {categories.map((cat) => (
-                  <div
-                    key={cat.id}
-                    className="p-2.5 rounded-xl border-2 border-black shadow-[2px_2px_0px_#000] text-slate-950"
-                    style={{ backgroundColor: cat.badge_color || '#FEF08A' }}
-                  >
-                    <p className="font-comic text-sm truncate">{cat.name}</p>
-                    <p className="font-mono text-xs font-black">
-                      {formatAuctionCurrency(Number(cat.default_base_price), currency)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-              <form onSubmit={handleAddCategory} className="flex flex-wrap gap-2 pt-2">
-                <input
-                  type="text"
-                  required
-                  value={catName}
-                  onChange={(e) => setCatName(e.target.value)}
-                  placeholder="Category (e.g. Icon)"
-                  className="flex-1 min-w-[130px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black text-xs font-bold"
-                />
-                <input
-                  type="number"
-                  required
-                  min={0}
-                  value={catBasePrice}
-                  onChange={(e) => setCatBasePrice(e.target.value)}
-                  placeholder="Base Price"
-                  className="w-32 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black text-xs font-mono font-bold"
-                />
-                <input
-                  type="color"
-                  value={catColor}
-                  onChange={(e) => setCatColor(e.target.value)}
-                  className="w-11 h-9 rounded-xl bg-white border-2 border-black p-0.5"
-                />
-                <button
-                  type="submit"
-                  className="comic-button px-4 py-1.5 rounded-xl bg-[#FEF08A] text-slate-950 font-comic text-xs"
-                >
-                  + ADD CATEGORY
-                </button>
-              </form>
-            </div>
+            <CategoryManager
+              tournamentId={activeTournamentId}
+              categories={categories}
+              currency={currency}
+              onRefresh={() => onRefresh(activeOrg?.id, activeTournamentId)}
+            />
           )}
         </div>
       </div>

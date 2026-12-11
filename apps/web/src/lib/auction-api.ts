@@ -328,6 +328,47 @@ export async function createTournament(input: {
   return data as TournamentRow;
 }
 
+/**
+ * Safely ensures an organisation and tournament exist for the authenticated user,
+ * reusing existing records before creating defaults so quick-starts never fail
+ * or duplicate workspaces.
+ */
+export async function ensureWorkspaceInitialized(params: {
+  activeOrgId?: string | null;
+  tournamentId?: string | null;
+  orgName?: string;
+  tournamentName?: string;
+}): Promise<{ orgId: string; trnId: string }> {
+  let orgId = params.activeOrgId || '';
+  if (!orgId) {
+    const existingOrgs = await fetchOrganisations();
+    if (existingOrgs.length > 0) {
+      orgId = existingOrgs[0].id;
+    } else {
+      const createdOrg = await createOrganisation({
+        name: params.orgName?.trim() || 'My Cricket League',
+      });
+      orgId = createdOrg.id;
+    }
+  }
+
+  let trnId = params.tournamentId || '';
+  if (!trnId) {
+    const existingTrns = await fetchTournaments(orgId);
+    if (existingTrns.length > 0) {
+      trnId = existingTrns[0].id;
+    } else {
+      const createdTrn = await createTournament({
+        org_id: orgId,
+        name: params.tournamentName?.trim() || 'Season 1 Premier Cup',
+      });
+      trnId = createdTrn.id;
+    }
+  }
+
+  return { orgId, trnId };
+}
+
 // ── TEAMS ──
 export async function fetchTeams(tournamentId: string): Promise<TeamRow[]> {
   if (!isSupabaseConfigured || !tournamentId) return [];
@@ -475,6 +516,53 @@ export async function createAndRegisterPlayer(input: {
 
   if (rErr || !reg) throw new Error(rErr?.message || 'Failed to register player');
   return reg as unknown as RegistrationWithPlayer;
+}
+
+export async function updatePlayerAndRegistration(input: {
+  player_id: string;
+  registration_id: string;
+  full_name: string;
+  age?: number | null;
+  nationality: string;
+  batting_style: 'right' | 'left';
+  bowling_style?: string;
+  primary_role: 'batsman' | 'bowler' | 'all_rounder' | 'wicketkeeper';
+  is_wicketkeeper: boolean;
+  player_origin: 'domestic' | 'overseas';
+  category_id?: string | null;
+  category_name: string;
+  base_price: number;
+  previous_teams?: string[];
+}): Promise<void> {
+  const fingerprint = buildDuplicateFingerprint(input.full_name, input.nationality, input.age);
+  const { error: pErr } = await supabase
+    .from('auction_players')
+    .update({
+      full_name: input.full_name.trim(),
+      age: input.age ?? null,
+      nationality: input.nationality.trim() || 'India',
+      batting_style: input.batting_style,
+      bowling_style: input.bowling_style || 'medium',
+      primary_role: input.primary_role,
+      is_wicketkeeper: input.is_wicketkeeper,
+      player_origin: input.player_origin,
+      previous_teams: input.previous_teams || [],
+      duplicate_fingerprint: fingerprint,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.player_id);
+  if (pErr) throw new Error(pErr.message);
+
+  const { error: rErr } = await supabase
+    .from('auction_player_registrations')
+    .update({
+      category_id: input.category_id || null,
+      category_name: input.category_name,
+      base_price: input.base_price,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.registration_id);
+  if (rErr) throw new Error(rErr.message);
 }
 
 // ── AUCTION CONFIG & SESSIONS ──

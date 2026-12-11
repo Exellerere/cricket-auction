@@ -6,6 +6,7 @@ import { jsPDF } from 'jspdf';
 import { formatAuctionCurrency, type CurrencyConfig } from '@auction/engine';
 import type { RegistrationWithPlayer, TeamRow } from '@/lib/auction-api';
 import { supabase } from '@/lib/supabase';
+import { downloadBlobSafely, workbookToXlsxBlob } from '@/lib/excel-share';
 import { ComicIcon } from './ComicIcons';
 
 interface SaleRecord {
@@ -139,12 +140,7 @@ export function AnalyticsReportsView({
       const ws = XLSX.utils.json_to_sheet(summaryRows);
       const csv = XLSX.utils.sheet_to_csv(ws);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${tournamentName || 'auction'}-report.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlobSafely(blob, `${tournamentName || 'auction'}-report.csv`);
       return;
     }
 
@@ -161,7 +157,7 @@ export function AnalyticsReportsView({
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Player Sales');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(teamRows), 'Team Purses');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bidRows), 'Bidding History');
-    XLSX.writeFile(wb, `${tournamentName || 'auction'}-report.xlsx`);
+    downloadBlobSafely(workbookToXlsxBlob(wb), `${tournamentName || 'auction'}-report.xlsx`);
   };
 
   const exportPdf = () => {

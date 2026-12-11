@@ -7,6 +7,11 @@ import {
   type PlayerCategoryRow,
   type RegistrationWithPlayer,
 } from './auction-api';
+import {
+  buildPlayersTemplateWorkbook,
+  downloadBlobSafely,
+  workbookToXlsxBlob,
+} from './excel-share';
 
 export interface ParsedSpreadsheetPlayer {
   full_name: string;
@@ -269,45 +274,7 @@ export async function commitParsedPlayersBatch(params: {
 }
 
 export function downloadPlayersExcelTemplate() {
-  const ws = XLSX.utils.json_to_sheet([
-    {
-      'Player Name': 'Virat Sharma',
-      Age: 26,
-      Nationality: 'India',
-      'Batting Style': 'right',
-      'Bowling Style': 'medium',
-      Role: 'batsman',
-      Origin: 'domestic',
-      Category: 'Marquee',
-      'Base Price': '2 Cr',
-      'Previous Teams': 'RCB, Delhi',
-    },
-    {
-      'Player Name': 'Liam Carter',
-      Age: 28,
-      Nationality: 'Australia',
-      'Batting Style': 'left',
-      'Bowling Style': 'fast',
-      Role: 'all_rounder',
-      Origin: 'overseas',
-      Category: 'Category A',
-      'Base Price': '50 L',
-      'Previous Teams': 'MI',
-    },
-    {
-      'Player Name': 'Rohan Kulkarni',
-      Age: 22,
-      Nationality: 'India',
-      'Batting Style': 'right',
-      'Bowling Style': 'leg_break',
-      Role: 'wicketkeeper',
-      Origin: 'domestic',
-      Category: 'Uncapped',
-      'Base Price': 1000000,
-      'Previous Teams': '',
-    },
-  ]);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Players');
-  XLSX.writeFile(wb, 'cricket-auction-players-template.xlsx');
+  const wb = buildPlayersTemplateWorkbook();
+  const blob = workbookToXlsxBlob(wb);
+  downloadBlobSafely(blob, 'cricket-auction-players-template.xlsx');
 }

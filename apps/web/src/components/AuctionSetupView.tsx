@@ -4,8 +4,8 @@ import React, { useState, useEffect } from 'react';
 import {
   saveOrCreateAuctionConfig,
   applyDefaultPurseToTeams,
-  createOrganisation,
-  createTournament,
+  ensureWorkspaceInitialized,
+  fetchAuctionConfig,
   createAuctionSessionWithQueue,
   type OrganisationRow,
   type AuctionConfigRow,
@@ -16,7 +16,6 @@ import {
 import {
   parsePlayersSpreadsheet,
   commitParsedPlayersBatch,
-  downloadPlayersExcelTemplate,
   type ParsedSpreadsheetPlayer,
 } from '@/lib/spreadsheet-import';
 import {
@@ -28,6 +27,8 @@ import {
 } from '@auction/engine';
 import { ComicIcon } from './ComicIcons';
 import { MockSimulatorModal } from './MockSimulatorModal';
+import { ExcelFormatModal } from './ExcelFormatModal';
+import { CategoryManager } from './CategoryManager';
 import type { TeamRow } from '@/lib/auction-api';
 
 interface AuctionSetupViewProps {
@@ -42,7 +43,7 @@ interface AuctionSetupViewProps {
   onOpenAuth: () => void;
   onWorkspaceCreated?: (orgId: string, tournamentId: string) => void;
   onSelectSessionAndLaunch: (sessionId: string) => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: (overrideOrgId?: string, overrideTrnId?: string, overrideSessionId?: string) => Promise<void>;
 }
 
 const DEFAULT_TIERS: IncrementTier[] = [
@@ -98,6 +99,7 @@ export function AuctionSetupView({
   const [sessionTitle, setSessionTitle] = useState('Season Auction Session 1');
   const [isMockSession, setIsMockSession] = useState(false);
   const [simModalOpen, setSimModalOpen] = useState(false);
+  const [excelModalOpen, setExcelModalOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,29 +137,81 @@ export function AuctionSetupView({
   };
 
   const ensureOrgAndTournament = async (): Promise<{ orgId: string; trnId: string }> => {
-    let orgId = activeOrg?.id || '';
-    let trnId = tournamentId || '';
-
-    if (!orgId) {
-      const org = await createOrganisation({
-        name: quickOrgName.trim() || 'My Cricket League',
-      });
-      orgId = org.id;
-    }
-
-    if (!trnId) {
-      const trn = await createTournament({
-        org_id: orgId,
-        name: quickTournamentName.trim() || 'Season 1 Premier Cup',
-      });
-      trnId = trn.id;
-    }
+    const { orgId, trnId } = await ensureWorkspaceInitialized({
+      activeOrgId: activeOrg?.id,
+      tournamentId,
+      orgName: quickOrgName,
+      tournamentName: quickTournamentName,
+    });
 
     if (orgId !== activeOrg?.id || trnId !== tournamentId) {
       onWorkspaceCreated?.(orgId, trnId);
     }
 
     return { orgId, trnId };
+  };
+
+  const persistAuctionRules = async () => {
+    const { orgId, trnId } = await ensureOrgAndTournament();
+
+    const cleanedTiers = incrementTiers
+      .map((t) => ({
+        upToAmount: t.upToAmount !== null && t.upToAmount > 0 ? Number(t.upToAmount) : null,
+        increment: Math.max(1, Number(t.increment) || 500000),
+      }))
+      .sort((a, b) => {
+        if (a.upToAmount === null) return 1;
+        if (b.upToAmount === null) return -1;
+        return a.upToAmount - b.upToAmount;
+      });
+
+    const purseVal = Math.max(0, Number(defaultTeamPurse) || 100000000);
+    const flatIncVal = Math.max(1, Number(minBidIncrement) || 500000);
+
+    const existingCfg = config?.id ? config : await fetchAuctionConfig(trnId);
+    const targetConfigId = existingCfg?.id || null;
+
+    const savedConfig = await saveOrCreateAuctionConfig({
+      configId: targetConfigId,
+      orgId,
+      tournamentId: trnId,
+      payload: {
+        auction_name: auctionName.trim() || 'Main Player Auction',
+        format,
+        currency_code: currencyCode,
+        currency_symbol: currencySymbol,
+        currency_notation: currencyNotation,
+        default_team_purse: purseVal,
+        increment_mode: incrementMode,
+        min_bid_increment: flatIncVal,
+        increment_tiers: cleanedTiers.length > 0 ? cleanedTiers : DEFAULT_TIERS,
+        max_bid_cap: maxBidCap ? Number(maxBidCap) : null,
+        timer_seconds: Math.max(5, Math.min(300, Number(timerSeconds) || 20)),
+        reset_on_bid_seconds: Math.max(3, Math.min(120, Number(resetOnBidSeconds) || 15)),
+        allow_team_rep_bidding: allowTeamRepBidding,
+        allow_rtm: allowRtm,
+        enforce_min_squad_reserve: enforceMinSquadReserve,
+        unsold_round_policy: unsoldPolicy,
+        order_mode: orderMode,
+      },
+    });
+
+    let appliedTeamsCount = 0;
+    if (applyPurseToExisting) {
+      const res = await applyDefaultPurseToTeams(trnId, purseVal);
+      appliedTeamsCount = res.updatedCount;
+    }
+
+    return {
+      orgId,
+      trnId,
+      savedConfig,
+      summary: `Auction rules saved! Total Purse: ${formatAuctionCurrency(purseVal, currencyPreview)} (${
+        incrementMode === 'flat'
+          ? `Flat +${formatAuctionCurrency(flatIncVal, currencyPreview)}/bid`
+          : `${cleanedTiers.length} increment tiers`
+      })${appliedTeamsCount > 0 ? ` • Updated ${appliedTeamsCount} existing teams.` : ''}`,
+    };
   };
 
   const handleSaveRules = async (e: React.FormEvent) => {
@@ -172,69 +226,9 @@ export function AuctionSetupView({
     setError(null);
     setStatusMsg(null);
     try {
-      const { orgId, trnId } = await ensureOrgAndTournament();
-
-      const cleanedTiers = incrementTiers
-        .map((t) => ({
-          upToAmount: t.upToAmount !== null && t.upToAmount > 0 ? Number(t.upToAmount) : null,
-          increment: Math.max(1, Number(t.increment) || 500000),
-        }))
-        .sort((a, b) => {
-          if (a.upToAmount === null) return 1;
-          if (b.upToAmount === null) return -1;
-          return a.upToAmount - b.upToAmount;
-        });
-
-      const purseVal = Math.max(0, Number(defaultTeamPurse) || 100000000);
-      const flatIncVal = Math.max(1, Number(minBidIncrement) || 500000);
-
-      // Look up any auto-created config if tournament was just bootstrapped
-      let targetConfigId = config?.id || null;
-      if (!targetConfigId && !tournamentId) {
-        const { fetchAuctionConfig } = await import('@/lib/auction-api');
-        const createdCfg = await fetchAuctionConfig(trnId);
-        targetConfigId = createdCfg?.id || null;
-      }
-
-      await saveOrCreateAuctionConfig({
-        configId: targetConfigId,
-        orgId,
-        tournamentId: trnId,
-        payload: {
-          auction_name: auctionName.trim() || 'Main Player Auction',
-          format,
-          currency_code: currencyCode,
-          currency_symbol: currencySymbol,
-          currency_notation: currencyNotation,
-          default_team_purse: purseVal,
-          increment_mode: incrementMode,
-          min_bid_increment: flatIncVal,
-          increment_tiers: cleanedTiers.length > 0 ? cleanedTiers : DEFAULT_TIERS,
-          max_bid_cap: maxBidCap ? Number(maxBidCap) : null,
-          timer_seconds: Math.max(5, Math.min(300, Number(timerSeconds) || 20)),
-          reset_on_bid_seconds: Math.max(3, Math.min(120, Number(resetOnBidSeconds) || 15)),
-          allow_team_rep_bidding: allowTeamRepBidding,
-          allow_rtm: allowRtm,
-          enforce_min_squad_reserve: enforceMinSquadReserve,
-          unsold_round_policy: unsoldPolicy,
-          order_mode: orderMode,
-        },
-      });
-
-      let appliedTeamsCount = 0;
-      if (applyPurseToExisting) {
-        const res = await applyDefaultPurseToTeams(trnId, purseVal);
-        appliedTeamsCount = res.updatedCount;
-      }
-
-      await onRefresh();
-      setStatusMsg(
-        `Auction rules saved! Total Purse: ${formatAuctionCurrency(purseVal, currencyPreview)} (${
-          incrementMode === 'flat'
-            ? `Flat +${formatAuctionCurrency(flatIncVal, currencyPreview)}/bid`
-            : `${cleanedTiers.length} increment tiers`
-        })${appliedTeamsCount > 0 ? ` • Updated ${appliedTeamsCount} existing teams.` : ''}`
-      );
+      const { orgId, trnId, summary } = await persistAuctionRules();
+      await onRefresh(orgId, trnId);
+      setStatusMsg(summary);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save auction rules');
     } finally {
@@ -304,29 +298,28 @@ export function AuctionSetupView({
 
   const handleCreateSession = async () => {
     if (!userEmail) {
+      setError('Please sign in first to start an auction session.');
       onOpenAuth();
-      return;
-    }
-    if (!activeOrg || !tournamentId || !config) {
-      setError('Please click "Save Auction Rules" first to initialize your tournament configuration.');
       return;
     }
     setSaving(true);
     setError(null);
+    setStatusMsg(null);
     try {
+      const { orgId, trnId, savedConfig } = await persistAuctionRules();
       const created = await createAuctionSessionWithQueue({
-        org_id: activeOrg.id,
-        tournament_id: tournamentId,
-        config,
-        title: sessionTitle,
+        org_id: orgId,
+        tournament_id: trnId,
+        config: savedConfig,
+        title: sessionTitle.trim() || 'Main Auction Session',
         is_mock: isMockSession || format === 'mock',
         registrations,
         categories,
       });
-      await onRefresh();
+      await onRefresh(orgId, trnId, created.id);
       onSelectSessionAndLaunch(created.id);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to create auction session');
+      setError(err instanceof Error ? err.message : 'Failed to start auction session');
     } finally {
       setSaving(false);
     }
@@ -687,27 +680,47 @@ export function AuctionSetupView({
             </label>
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="comic-button w-full py-2.5 rounded-xl bg-[#0284c7] hover:bg-sky-500 text-white font-comic text-sm uppercase"
-          >
-            {saving ? 'SAVING...' : 'SAVE AUCTION RULES'}
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="submit"
+              disabled={saving}
+              className="comic-button w-full py-2.5 rounded-xl bg-[#0284c7] hover:bg-sky-500 text-white font-comic text-sm uppercase"
+            >
+              {saving ? 'SAVING...' : 'SAVE AUCTION RULES'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleCreateSession}
+              className="comic-button w-full py-2.5 rounded-xl bg-[#4ade80] hover:bg-emerald-300 text-slate-950 font-comic text-sm uppercase"
+            >
+              {saving ? 'STARTING...' : 'SAVE & START AUCTION →'}
+            </button>
+          </div>
         </form>
 
-        {/* Right Column: Excel Player Upload + Session Launch */}
+        {/* Right Column: Categories + Excel Player Upload + Session Launch */}
         <div className="lg:col-span-5 space-y-4">
+          <CategoryManager
+            tournamentId={tournamentId}
+            categories={categories}
+            currency={currencyPreview}
+            userEmail={userEmail}
+            onEnsureTournament={ensureOrgAndTournament}
+            onRefresh={() => onRefresh()}
+            compact
+          />
+
           {/* Excel / CSV Player Upload Panel */}
           <div className="comic-card-cyan bg-[#67e8f9] dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-3">
             <div className="flex items-center justify-between border-b-2 border-black dark:border-slate-700 pb-2">
               <h3 className="font-comic text-lg uppercase">UPLOAD EXCEL PLAYER SHEET</h3>
               <button
                 type="button"
-                onClick={downloadPlayersExcelTemplate}
-                className="comic-button px-2.5 py-1 rounded-lg bg-white text-slate-950 font-comic text-[10px]"
+                onClick={() => setExcelModalOpen(true)}
+                className="comic-button px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 text-slate-950 font-comic text-[10px]"
               >
-                SAMPLE .XLSX
+                XL FORMAT / SHARE
               </button>
             </div>
 
@@ -869,6 +882,10 @@ export function AuctionSetupView({
           unsoldRoundPolicy: unsoldPolicy,
           orderMode,
         }}
+      />
+      <ExcelFormatModal
+        isOpen={excelModalOpen}
+        onClose={() => setExcelModalOpen(false)}
       />
     </div>
   );

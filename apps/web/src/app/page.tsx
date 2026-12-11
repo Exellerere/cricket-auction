@@ -65,67 +65,82 @@ function AuctionAppShell() {
     [tournaments, activeTournamentId]
   );
 
-  const loadWorkspaceData = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
-    try {
-      const orgs = await fetchOrganisations();
-      setOrganisations(orgs);
-      const targetOrgId = orgs.find((o) => o.id === activeOrgId)?.id || orgs[0]?.id || '';
-      if (targetOrgId !== activeOrgId) setActiveOrgId(targetOrgId);
+  const loadWorkspaceData = useCallback(
+    async (overrideOrgId?: string, overrideTrnId?: string, overrideSessionId?: string) => {
+      if (!isSupabaseConfigured) return;
+      try {
+        const orgs = await fetchOrganisations();
+        setOrganisations(orgs);
+        const preferredOrgId = overrideOrgId ?? activeOrgId;
+        const targetOrgId = orgs.find((o) => o.id === preferredOrgId)?.id || orgs[0]?.id || '';
+        if (targetOrgId !== activeOrgId) setActiveOrgId(targetOrgId);
 
-      if (!targetOrgId) {
-        setTournaments([]);
-        setTeams([]);
-        setCategories([]);
-        setRegistrations([]);
-        setConfig(null);
-        setSessions([]);
-        return;
+        if (!targetOrgId) {
+          setTournaments([]);
+          setTeams([]);
+          setCategories([]);
+          setRegistrations([]);
+          setConfig(null);
+          setSessions([]);
+          return;
+        }
+
+        const trns = await fetchTournaments(targetOrgId);
+        setTournaments(trns);
+        const preferredTrnId = overrideTrnId ?? activeTournamentId;
+        const targetTrnId = trns.find((t) => t.id === preferredTrnId)?.id || trns[0]?.id || '';
+        if (targetTrnId !== activeTournamentId) setActiveTournamentId(targetTrnId);
+
+        if (!targetTrnId) {
+          setTeams([]);
+          setCategories([]);
+          setRegistrations([]);
+          setConfig(null);
+          setSessions([]);
+          return;
+        }
+
+        const [tList, cList, rList, cfg, sList] = await Promise.all([
+          fetchTeams(targetTrnId),
+          fetchCategories(targetTrnId),
+          fetchTournamentRegistrations(targetTrnId),
+          fetchAuctionConfig(targetTrnId),
+          fetchAuctionSessions(targetTrnId),
+        ]);
+
+        setTeams(tList);
+        setCategories(cList);
+        setRegistrations(rList);
+        setConfig(cfg);
+        setSessions(sList);
+        const preferredSessionId = overrideSessionId ?? activeSessionId;
+        if (preferredSessionId && sList.some((s) => s.id === preferredSessionId)) {
+          setActiveSessionId(preferredSessionId);
+        } else if (sList.length > 0 && !sList.some((s) => s.id === activeSessionId)) {
+          setActiveSessionId(sList[0].id);
+        }
+      } catch (err) {
+        console.warn('Workspace load note:', err);
       }
-
-      const trns = await fetchTournaments(targetOrgId);
-      setTournaments(trns);
-      const targetTrnId = trns.find((t) => t.id === activeTournamentId)?.id || trns[0]?.id || '';
-      if (targetTrnId !== activeTournamentId) setActiveTournamentId(targetTrnId);
-
-      if (!targetTrnId) {
-        setTeams([]);
-        setCategories([]);
-        setRegistrations([]);
-        setConfig(null);
-        setSessions([]);
-        return;
-      }
-
-      const [tList, cList, rList, cfg, sList] = await Promise.all([
-        fetchTeams(targetTrnId),
-        fetchCategories(targetTrnId),
-        fetchTournamentRegistrations(targetTrnId),
-        fetchAuctionConfig(targetTrnId),
-        fetchAuctionSessions(targetTrnId),
-      ]);
-
-      setTeams(tList);
-      setCategories(cList);
-      setRegistrations(rList);
-      setConfig(cfg);
-      setSessions(sList);
-      if (sList.length > 0 && !sList.some((s) => s.id === activeSessionId)) {
-        setActiveSessionId(sList[0].id);
-      }
-    } catch (err) {
-      console.warn('Workspace load note:', err);
-    }
-  }, [activeOrgId, activeTournamentId, activeSessionId]);
+    },
+    [activeOrgId, activeTournamentId, activeSessionId]
+  );
 
   useEffect(() => {
     const ensureProfile = async (u: { id: string; email?: string; user_metadata?: Record<string, unknown> }) => {
       try {
-        await supabase.from('auction_profiles').upsert({
-          id: u.id,
-          email: u.email || null,
-          full_name: (u.user_metadata?.full_name as string) || u.email?.split('@')[0] || 'Cricket User',
-        });
+        const { data: existing } = await supabase
+          .from('auction_profiles')
+          .select('id')
+          .eq('id', u.id)
+          .maybeSingle();
+        if (!existing) {
+          await supabase.from('auction_profiles').insert({
+            id: u.id,
+            email: u.email || null,
+            full_name: (u.user_metadata?.full_name as string) || u.email?.split('@')[0] || 'Cricket User',
+          });
+        }
       } catch {}
     };
 
@@ -251,6 +266,12 @@ function AuctionAppShell() {
               registrations={registrations}
               currency={currency}
               defaultPurse={config?.default_team_purse ?? 100000000}
+              userEmail={userEmail}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onWorkspaceCreated={(orgId, trnId) => {
+                setActiveOrgId(orgId);
+                setActiveTournamentId(trnId);
+              }}
               onRefresh={loadWorkspaceData}
             />
           )}
@@ -264,6 +285,12 @@ function AuctionAppShell() {
               teams={teams}
               currency={currency}
               searchQuery={searchQuery}
+              userEmail={userEmail}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onWorkspaceCreated={(orgId, trnId) => {
+                setActiveOrgId(orgId);
+                setActiveTournamentId(trnId);
+              }}
               onRefresh={loadWorkspaceData}
             />
           )}
@@ -300,6 +327,7 @@ function AuctionAppShell() {
               teams={teams}
               registrations={registrations}
               onSelectSession={(sid) => setActiveSessionId(sid)}
+              onNavigateToSetup={() => setActiveTab('setup')}
               onRefresh={loadWorkspaceData}
             />
           )}

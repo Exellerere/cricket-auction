@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   createTeam,
+  ensureWorkspaceInitialized,
   uploadAuctionMedia,
   type OrganisationRow,
   type TeamRow,
@@ -30,7 +31,10 @@ interface TeamsViewProps {
   registrations: RegistrationWithPlayer[];
   currency: CurrencyConfig;
   defaultPurse?: number;
-  onRefresh: () => Promise<void>;
+  userEmail?: string | null;
+  onOpenAuth?: () => void;
+  onWorkspaceCreated?: (orgId: string, tournamentId: string) => void;
+  onRefresh: (overrideOrgId?: string, overrideTrnId?: string) => Promise<void>;
 }
 
 export function TeamsView({
@@ -41,6 +45,9 @@ export function TeamsView({
   registrations,
   currency,
   defaultPurse = 100000000,
+  userEmail,
+  onOpenAuth,
+  onWorkspaceCreated,
   onRefresh,
 }: TeamsViewProps) {
   const [name, setName] = useState('');
@@ -115,21 +122,29 @@ export function TeamsView({
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOrg || !tournamentId) {
-      setError('Select an organisation and tournament first.');
+    if (!userEmail) {
+      setError('Please sign in first to register a franchise team.');
+      onOpenAuth?.();
       return;
     }
     setSaving(true);
     setError(null);
     setStatusMsg(null);
     try {
+      const { orgId, trnId } = await ensureWorkspaceInitialized({
+        activeOrgId: activeOrg?.id,
+        tournamentId,
+      });
+      if (orgId !== activeOrg?.id || trnId !== tournamentId) {
+        onWorkspaceCreated?.(orgId, trnId);
+      }
       let logoUrl: string | undefined;
       if (logoFile) {
-        logoUrl = await uploadAuctionMedia('auction-team-logos', tournamentId, logoFile);
+        logoUrl = await uploadAuctionMedia('auction-team-logos', trnId, logoFile);
       }
       const created = await createTeam({
-        org_id: activeOrg.id,
-        tournament_id: tournamentId,
+        org_id: orgId,
+        tournament_id: trnId,
         name,
         short_code: shortCode,
         logo_url: logoUrl,
@@ -143,7 +158,7 @@ export function TeamsView({
       setName('');
       setShortCode('');
       setLogoFile(null);
-      await onRefresh();
+      await onRefresh(orgId, trnId);
       setSelectedTeamId(created.id);
       setStatusMsg(`Franchise "${created.name}" registered!`);
     } catch (err: unknown) {

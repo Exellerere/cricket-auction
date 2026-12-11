@@ -53,6 +53,7 @@ interface LiveAuctionCockpitProps {
   teams: TeamRow[];
   registrations: RegistrationWithPlayer[];
   onSelectSession: (id: string) => void;
+  onNavigateToSetup?: () => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -64,6 +65,7 @@ export function LiveAuctionCockpit({
   teams,
   registrations,
   onSelectSession,
+  onNavigateToSetup,
   onRefresh,
 }: LiveAuctionCockpitProps) {
   const [session, setSession] = useState<AuctionSessionRow | null>(
@@ -318,11 +320,20 @@ export function LiveAuctionCockpit({
 
   if (!session || !rules) {
     return (
-      <div className="comic-card-yellow bg-[#FEF08A] p-8 text-center text-slate-950 space-y-3">
+      <div className="comic-card-yellow bg-[#FEF08A] p-8 text-center text-slate-950 space-y-4">
         <h3 className="font-comic text-2xl uppercase">NO LIVE AUCTION SESSION SELECTED</h3>
         <p className="font-bebas text-sm text-slate-700">
           GO TO AUCTION SETUP TO CONFIGURE RULES AND CREATE A LIVE OR MOCK AUCTION SESSION.
         </p>
+        {onNavigateToSetup && (
+          <button
+            type="button"
+            onClick={onNavigateToSetup}
+            className="comic-button px-5 py-2.5 rounded-xl bg-[#0284c7] hover:bg-sky-500 text-white font-comic text-sm uppercase"
+          >
+            OPEN AUCTION SETUP & START SESSION →
+          </button>
+        )}
       </div>
     );
   }
@@ -386,6 +397,15 @@ export function LiveAuctionCockpit({
       {error && (
         <div className="p-3 rounded-2xl bg-rose-500 text-white border-2 border-black font-bold text-xs shadow-[3px_3px_0px_#000]">
           {error}
+        </div>
+      )}
+
+      {(teams.length === 0 || registrations.length === 0) && (
+        <div className="p-3 rounded-2xl bg-amber-300 text-slate-950 border-2 border-black font-bold text-xs shadow-[3px_3px_0px_#000] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {teams.length === 0 && 'No teams registered yet — add franchise teams in Teams & Franchises to accept bids. '}
+            {registrations.length === 0 && 'No players registered yet — add players in Player Database or Excel Setup first.'}
+          </span>
         </div>
       )}
 

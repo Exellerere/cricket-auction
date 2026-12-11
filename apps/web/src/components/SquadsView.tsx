@@ -98,7 +98,15 @@ export function SquadsView({ tournamentId, teams, currency, onRefresh }: SquadsV
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      {teams.length === 0 ? (
+        <div className="comic-card-blue bg-white dark:bg-slate-900 p-8 text-center text-slate-950 dark:text-white space-y-2">
+          <p className="font-comic text-xl uppercase">NO FRANCHISE TEAMS CONFIGURED YET</p>
+          <p className="font-bebas text-sm text-slate-600 dark:text-slate-400">
+            ADD TEAMS IN &quot;TEAMS & FRANCHISES&quot; AND COMPLETE PLAYER SALES IN LIVE AUCTION TO POPULATE ROSTERS.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {teams.map((team) => {
           const players = squadRows.filter((s) => s.team_id === team.id);
           const osCount = players.filter((p) => p.is_overseas).length;
@@ -164,7 +172,8 @@ export function SquadsView({ tournamentId, teams, currency, onRefresh }: SquadsV
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

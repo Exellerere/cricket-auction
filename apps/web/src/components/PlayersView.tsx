@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   createAndRegisterPlayer,
+  updatePlayerAndRegistration,
+  ensureWorkspaceInitialized,
   uploadAuctionMedia,
   rpcRetainPlayer,
   buildDuplicateFingerprint,
@@ -14,11 +16,12 @@ import {
 import {
   parsePlayersSpreadsheet,
   commitParsedPlayersBatch,
-  downloadPlayersExcelTemplate,
 } from '@/lib/spreadsheet-import';
 import { supabase } from '@/lib/supabase';
 import { formatAuctionCurrency, type CurrencyConfig } from '@auction/engine';
 import { ComicIcon } from './ComicIcons';
+import { ExcelFormatModal } from './ExcelFormatModal';
+import { CategoryManager } from './CategoryManager';
 
 interface PlayersViewProps {
   activeOrg: OrganisationRow | null;
@@ -28,7 +31,10 @@ interface PlayersViewProps {
   teams: TeamRow[];
   currency: CurrencyConfig;
   searchQuery: string;
-  onRefresh: () => Promise<void>;
+  userEmail?: string | null;
+  onOpenAuth?: () => void;
+  onWorkspaceCreated?: (orgId: string, tournamentId: string) => void;
+  onRefresh: (overrideOrgId?: string, overrideTrnId?: string) => Promise<void>;
 }
 
 export function PlayersView({
@@ -39,6 +45,9 @@ export function PlayersView({
   teams,
   currency,
   searchQuery,
+  userEmail,
+  onOpenAuth,
+  onWorkspaceCreated,
   onRefresh,
 }: PlayersViewProps) {
   const [fullName, setFullName] = useState('');
@@ -60,9 +69,57 @@ export function PlayersView({
   const [retainTeamId, setRetainTeamId] = useState<string>(teams[0]?.id || '');
   const [retainPrice, setRetainPrice] = useState<string>('5000000');
 
+  const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [showInlineNewCat, setShowInlineNewCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatPrice, setNewCatPrice] = useState('2000000');
+
+  // Edit Player Draft inside modal
+  const [editMode, setEditMode] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editAge, setEditAge] = useState('');
+  const [editNationality, setEditNationality] = useState('');
+  const [editRole, setEditRole] = useState<'batsman' | 'bowler' | 'all_rounder' | 'wicketkeeper'>('batsman');
+  const [editOrigin, setEditOrigin] = useState<'domestic' | 'overseas'>('domestic');
+  const [editBatting, setEditBatting] = useState<'right' | 'left'>('right');
+  const [editBowling, setEditBowling] = useState('fast_medium');
+  const [editCategory, setEditCategory] = useState('');
+  const [editBasePrice, setEditBasePrice] = useState('');
+  const [editPrevTeams, setEditPrevTeams] = useState('');
+
   const [saving, setSaving] = useState(false);
   const [bulkStatus, setBulkStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (categories.length === 0) return;
+    const found = categories.find((c) => c.name === categoryName);
+    if (!found) {
+      setCategoryName(categories[0].name);
+      setBasePrice(String(categories[0].default_base_price));
+    }
+  }, [categories, categoryName]);
+
+  useEffect(() => {
+    if (teams.length > 0 && !retainTeamId) {
+      setRetainTeamId(teams[0].id);
+    }
+  }, [teams, retainTeamId]);
+
+  const ensureWorkspace = async (): Promise<{ orgId: string; trnId: string }> => {
+    if (!userEmail) {
+      onOpenAuth?.();
+      throw new Error('Please sign in first to manage your player pool.');
+    }
+    const { orgId, trnId } = await ensureWorkspaceInitialized({
+      activeOrgId: activeOrg?.id,
+      tournamentId,
+    });
+    if (orgId !== activeOrg?.id || trnId !== tournamentId) {
+      onWorkspaceCreated?.(orgId, trnId);
+    }
+    return { orgId, trnId };
+  };
 
   const duplicateWarning = useMemo(() => {
     if (!fullName.trim()) return false;
@@ -86,19 +143,23 @@ export function PlayersView({
 
   const handleAddPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOrg || !tournamentId) return;
+    if (!fullName.trim()) {
+      setError('Please enter the player full name.');
+      return;
+    }
     setSaving(true);
     setError(null);
     setBulkStatus(null);
     try {
+      const { orgId, trnId } = await ensureWorkspace();
       let photoUrl: string | undefined;
       if (photoFile) {
-        photoUrl = await uploadAuctionMedia('auction-player-photos', activeOrg.id, photoFile);
+        photoUrl = await uploadAuctionMedia('auction-player-photos', orgId, photoFile);
       }
       const matchedCat = categories.find((c) => c.name === categoryName);
       await createAndRegisterPlayer({
-        org_id: activeOrg.id,
-        tournament_id: tournamentId,
+        org_id: orgId,
+        tournament_id: trnId,
         full_name: fullName,
         age: age ? Number(age) : null,
         nationality,
@@ -109,7 +170,7 @@ export function PlayersView({
         player_origin: origin,
         photo_url: photoUrl,
         category_id: matchedCat?.id || null,
-        category_name: categoryName || 'Standard',
+        category_name: categoryName || categories[0]?.name || 'Marquee',
         base_price: Math.max(0, Number(basePrice) || 0),
         previous_teams: previousTeams
           .split(',')
@@ -119,7 +180,7 @@ export function PlayersView({
       setFullName('');
       setPreviousTeams('');
       setPhotoFile(null);
-      await onRefresh();
+      await onRefresh(orgId, trnId);
       setBulkStatus('Player registered to tournament pool!');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to register player');
@@ -128,22 +189,55 @@ export function PlayersView({
     }
   };
 
+  const handleQuickCreateCategory = async () => {
+    const trimmed = newCatName.trim();
+    if (!trimmed) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const { orgId, trnId } = await ensureWorkspace();
+      const parsedPrice = Math.max(0, Number(newCatPrice) || 0);
+      const { error: catErr } = await supabase.from('auction_player_categories').insert({
+        tournament_id: trnId,
+        name: trimmed,
+        sort_order: categories.length + 1,
+        default_base_price: parsedPrice,
+        badge_color: '#67e8f9',
+      });
+      if (catErr) throw new Error(catErr.message);
+      await onRefresh(orgId, trnId);
+      setCategoryName(trimmed);
+      setBasePrice(String(parsedPrice));
+      setNewCatName('');
+      setShowInlineNewCat(false);
+      setBulkStatus(`Category "${trimmed}" created and selected!`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to add category');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Real CSV / Excel Bulk Import via shared spreadsheet-import helper
   const handleBulkFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !activeOrg || !tournamentId) return;
+    if (!file) return;
     setSaving(true);
     setError(null);
     setBulkStatus('Parsing spreadsheet...');
     try {
+      const { orgId, trnId } = await ensureWorkspace();
       const parsed = await parsePlayersSpreadsheet(file, registrations, categories);
+      if (parsed.length === 0) {
+        throw new Error('No player rows found. Check XL Format Table to verify column headers.');
+      }
       const res = await commitParsedPlayersBatch({
-        orgId: activeOrg.id,
-        tournamentId,
+        orgId,
+        tournamentId: trnId,
         parsedPlayers: parsed,
         existingCategories: categories,
       });
-      await onRefresh();
+      await onRefresh(orgId, trnId);
       setBulkStatus(
         `Bulk import complete: ${res.importedCount} added, ${res.skippedDuplicates} duplicates skipped.`
       );
@@ -158,11 +252,12 @@ export function PlayersView({
   // Bulk Photo Upload matching filenames (e.g. "virat_sharma.png" -> "Virat Sharma")
   const handleBulkPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    if (!files.length || !activeOrg) return;
+    if (!files.length) return;
     setSaving(true);
     setError(null);
     let matched = 0;
     try {
+      const { orgId } = await ensureWorkspace();
       for (const file of files) {
         const stem = file.name
           .replace(/\.[^.]+$/, '')
@@ -173,7 +268,7 @@ export function PlayersView({
           (r) => r.player.full_name.toLowerCase().replace(/\s+/g, ' ').trim() === stem
         );
         if (!target) continue;
-        const url = await uploadAuctionMedia('auction-player-photos', activeOrg.id, file);
+        const url = await uploadAuctionMedia('auction-player-photos', orgId, file);
         await supabase.from('auction_players').update({ photo_url: url }).eq('id', target.player_id);
         matched++;
       }
@@ -184,6 +279,57 @@ export function PlayersView({
     } finally {
       setSaving(false);
       e.target.value = '';
+    }
+  };
+
+  const openPlayerPreview = (reg: RegistrationWithPlayer) => {
+    setPreviewPlayer(reg);
+    setEditMode(false);
+    setEditName(reg.player.full_name);
+    setEditAge(reg.player.age ? String(reg.player.age) : '');
+    setEditNationality(reg.player.nationality);
+    setEditRole(reg.player.primary_role);
+    setEditOrigin(reg.player.player_origin);
+    setEditBatting(reg.player.batting_style);
+    setEditBowling(reg.player.bowling_style || 'medium');
+    setEditCategory(reg.category_name);
+    setEditBasePrice(String(reg.base_price));
+    setEditPrevTeams((reg.player.previous_teams || []).join(', '));
+  };
+
+  const handleSavePlayerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!previewPlayer) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const matchedCat = categories.find((c) => c.name === editCategory);
+      await updatePlayerAndRegistration({
+        player_id: previewPlayer.player_id,
+        registration_id: previewPlayer.id,
+        full_name: editName,
+        age: editAge ? Number(editAge) : null,
+        nationality: editNationality,
+        batting_style: editBatting,
+        bowling_style: editBowling,
+        primary_role: editRole,
+        is_wicketkeeper: editRole === 'wicketkeeper' || previewPlayer.player.is_wicketkeeper,
+        player_origin: editOrigin,
+        category_id: matchedCat?.id || null,
+        category_name: editCategory || previewPlayer.category_name,
+        base_price: Math.max(0, Number(editBasePrice) || 0),
+        previous_teams: editPrevTeams
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      await onRefresh();
+      setPreviewPlayer(null);
+      setBulkStatus('Player details updated!');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Update failed');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -225,10 +371,10 @@ export function PlayersView({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={downloadPlayersExcelTemplate}
-            className="comic-button px-3 py-2 rounded-xl bg-white text-slate-950 font-comic text-xs"
+            onClick={() => setExcelModalOpen(true)}
+            className="comic-button px-3 py-2 rounded-xl bg-white hover:bg-amber-100 text-slate-950 font-comic text-xs"
           >
-            SAMPLE XLSX TEMPLATE
+            PLAYER XL TABLE FORMAT / SHARE
           </button>
           <label className="comic-button px-3 py-2 rounded-xl bg-[#FEF08A] text-slate-950 font-comic text-xs cursor-pointer flex items-center gap-1.5">
             <ComicIcon name="upload" size={14} />
@@ -242,6 +388,27 @@ export function PlayersView({
           </label>
         </div>
       </div>
+
+      {!userEmail && (
+        <div className="p-4 rounded-2xl bg-[#FEF08A] border-3 border-black text-slate-950 flex flex-wrap items-center justify-between gap-3 shadow-[4px_4px_0px_#000]">
+          <p className="font-bold text-xs">
+            Sign in to register players, manage custom categories, and bulk import Excel spreadsheets.
+          </p>
+          <button
+            type="button"
+            onClick={() => onOpenAuth?.()}
+            className="comic-button px-4 py-2 rounded-xl bg-[#0284c7] text-white font-comic text-xs"
+          >
+            SIGN IN NOW
+          </button>
+        </div>
+      )}
+
+      {userEmail && !tournamentId && (
+        <div className="p-3 rounded-2xl bg-cyan-100 dark:bg-slate-800 border-2 border-black text-slate-950 dark:text-cyan-200 text-xs font-bold">
+          Quick Workspace Mode: Your Organisation & Tournament will auto-initialize when you register your first player or add a category!
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-2xl bg-rose-500 text-white border-2 border-black font-bold text-xs shadow-[3px_3px_0px_#000]">
@@ -364,7 +531,16 @@ export function PlayersView({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bebas text-[11px] uppercase mb-1">Category</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-bebas text-[11px] uppercase">Category</label>
+                <button
+                  type="button"
+                  onClick={() => setShowInlineNewCat((v) => !v)}
+                  className="text-[10px] font-comic text-sky-700 dark:text-cyan-300 underline"
+                >
+                  {showInlineNewCat ? 'CANCEL' : '+ NEW CATEGORY'}
+                </button>
+              </div>
               <select
                 value={categoryName}
                 onChange={(e) => {
@@ -374,7 +550,7 @@ export function PlayersView({
                 }}
                 className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black text-xs font-bold"
               >
-                {(categories.length > 0 ? categories : [{ id: '1', name: 'Standard' }]).map((c) => (
+                {(categories.length > 0 ? categories : [{ id: '1', name: 'Marquee', default_base_price: 2000000 }]).map((c) => (
                   <option key={c.id} value={c.name}>
                     {c.name}
                   </option>
@@ -394,6 +570,37 @@ export function PlayersView({
               />
             </div>
           </div>
+
+          {showInlineNewCat && (
+            <div className="p-2.5 rounded-xl bg-cyan-100 dark:bg-slate-800 border-2 border-black space-y-2">
+              <p className="font-comic text-[10px] uppercase">CREATE & SELECT CUSTOM CATEGORY</p>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="e.g. Platinum / U-19"
+                  className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border-2 border-black text-xs font-bold"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={newCatPrice}
+                  onChange={(e) => setNewCatPrice(e.target.value)}
+                  placeholder="Base"
+                  className="w-24 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border-2 border-black text-xs font-mono font-bold"
+                />
+                <button
+                  type="button"
+                  disabled={saving || !newCatName.trim()}
+                  onClick={handleQuickCreateCategory}
+                  className="comic-button px-2.5 py-1 rounded-lg bg-[#4ade80] text-slate-950 font-comic text-[10px]"
+                >
+                  ADD
+                </button>
+              </div>
+            </div>
+          )}
 
           <label className="flex items-center gap-2 text-xs font-bold">
             <input
@@ -428,7 +635,7 @@ export function PlayersView({
 
           <button
             type="submit"
-            disabled={saving || !tournamentId}
+            disabled={saving}
             className="comic-button w-full py-2.5 rounded-xl bg-[#4ade80] hover:bg-emerald-400 text-slate-950 font-comic text-sm uppercase"
           >
             {saving ? 'SAVING...' : '+ ADD PLAYER TO POOL'}
@@ -531,10 +738,10 @@ export function PlayersView({
                       <td className="py-2.5 px-2 text-right space-x-1.5">
                         <button
                           type="button"
-                          onClick={() => setPreviewPlayer(reg)}
+                          onClick={() => openPlayerPreview(reg)}
                           className="comic-button px-2 py-1 rounded-lg bg-amber-300 text-slate-950 font-comic text-[10px]"
                         >
-                          VIEW / RETAIN
+                          EDIT / RETAIN
                         </button>
                         {reg.status === 'upcoming' && (
                           <button
@@ -555,27 +762,165 @@ export function PlayersView({
         </div>
       </div>
 
-      {/* Player Preview & Retention Modal */}
+      {/* Dedicated Category Manager directly in Players view */}
+      <CategoryManager
+        tournamentId={tournamentId}
+        categories={categories}
+        currency={currency}
+        userEmail={userEmail}
+        onEnsureTournament={ensureWorkspace}
+        onCategoryCreated={(name, price) => {
+          setCategoryName(name);
+          setBasePrice(String(price));
+        }}
+        onRefresh={() => onRefresh()}
+      />
+
+      <ExcelFormatModal
+        isOpen={excelModalOpen}
+        onClose={() => setExcelModalOpen(false)}
+      />
+
+      {/* Player Preview, Edit & Retention Modal */}
       {previewPlayer && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
-          <div className="bg-[#FEF08A] dark:bg-slate-900 border-t-3 sm:border-3 border-black rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 shadow-[8px_8px_0px_#000] space-y-4 text-slate-950 dark:text-white">
+          <div className="bg-[#FEF08A] dark:bg-slate-900 border-t-3 sm:border-3 border-black rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 shadow-[8px_8px_0px_#000] space-y-4 text-slate-950 dark:text-white max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b-2 border-black pb-2">
               <h4 className="font-comic text-xl uppercase">{previewPlayer.player.full_name}</h4>
-              <button
-                onClick={() => setPreviewPlayer(null)}
-                className="w-8 h-8 rounded-xl bg-white border-2 border-black text-slate-950 font-comic"
-              >
-                ✕
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditMode((v) => !v)}
+                  className="comic-button px-2.5 py-1 rounded-lg bg-cyan-300 text-slate-950 font-comic text-[10px]"
+                >
+                  {editMode ? 'VIEW INFO' : 'EDIT PLAYER'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPlayer(null)}
+                  className="w-8 h-8 rounded-xl bg-white border-2 border-black text-slate-950 font-comic"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-xs bg-white dark:bg-slate-800 p-3 rounded-2xl border-2 border-black">
-              <p><strong>Role:</strong> {previewPlayer.player.primary_role}</p>
-              <p><strong>Origin:</strong> {previewPlayer.player.player_origin}</p>
-              <p><strong>Batting:</strong> {previewPlayer.player.batting_style}</p>
-              <p><strong>Bowling:</strong> {previewPlayer.player.bowling_style}</p>
-              <p><strong>Category:</strong> {previewPlayer.category_name}</p>
-              <p><strong>Base:</strong> {formatAuctionCurrency(Number(previewPlayer.base_price), currency)}</p>
-            </div>
+
+            {editMode ? (
+              <form onSubmit={handleSavePlayerEdit} className="space-y-2.5 text-xs">
+                <div>
+                  <label className="block font-bebas uppercase">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bebas uppercase">Age</label>
+                    <input
+                      type="number"
+                      value={editAge}
+                      onChange={(e) => setEditAge(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bebas uppercase">Nationality</label>
+                    <input
+                      type="text"
+                      value={editNationality}
+                      onChange={(e) => setEditNationality(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bebas uppercase">Role</label>
+                    <select
+                      value={editRole}
+                      onChange={(e) => setEditRole(e.target.value as typeof editRole)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                    >
+                      <option value="batsman">Batsman</option>
+                      <option value="bowler">Bowler</option>
+                      <option value="all_rounder">All-Rounder</option>
+                      <option value="wicketkeeper">Wicketkeeper</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bebas uppercase">Origin</label>
+                    <select
+                      value={editOrigin}
+                      onChange={(e) => setEditOrigin(e.target.value as 'domestic' | 'overseas')}
+                      className="w-full px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                    >
+                      <option value="domestic">Domestic</option>
+                      <option value="overseas">Overseas</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bebas uppercase">Category</label>
+                    <select
+                      value={editCategory}
+                      onChange={(e) => {
+                        setEditCategory(e.target.value);
+                        const found = categories.find((c) => c.name === e.target.value);
+                        if (found) setEditBasePrice(String(found.default_base_price));
+                      }}
+                      className="w-full px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bebas uppercase">Base Price ({currency.symbol})</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editBasePrice}
+                      onChange={(e) => setEditBasePrice(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-mono font-bold"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-bebas uppercase">Previous Teams</label>
+                  <input
+                    type="text"
+                    value={editPrevTeams}
+                    onChange={(e) => setEditPrevTeams(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-black font-bold"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="comic-button w-full py-2 rounded-xl bg-[#4ade80] text-slate-950 font-comic text-xs uppercase"
+                >
+                  {saving ? 'UPDATING...' : 'SAVE PLAYER CHANGES'}
+                </button>
+              </form>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 text-xs bg-white dark:bg-slate-800 p-3 rounded-2xl border-2 border-black">
+                <p><strong>Role:</strong> {previewPlayer.player.primary_role}</p>
+                <p><strong>Origin:</strong> {previewPlayer.player.player_origin}</p>
+                <p><strong>Batting:</strong> {previewPlayer.player.batting_style}</p>
+                <p><strong>Bowling:</strong> {previewPlayer.player.bowling_style}</p>
+                <p><strong>Category:</strong> {previewPlayer.category_name}</p>
+                <p><strong>Base:</strong> {formatAuctionCurrency(Number(previewPlayer.base_price), currency)}</p>
+              </div>
+            )}
+
             {previewPlayer.status === 'upcoming' && teams.length > 0 && (
               <div className="p-3 rounded-2xl bg-emerald-200 dark:bg-slate-800 border-2 border-black space-y-2">
                 <p className="font-comic text-xs uppercase text-slate-950 dark:text-white">
