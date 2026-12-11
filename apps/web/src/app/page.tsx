@@ -15,6 +15,7 @@ import { LiveAuctionCockpit } from '@/components/LiveAuctionCockpit';
 import { SquadsView } from '@/components/SquadsView';
 import { AnalyticsReportsView } from '@/components/AnalyticsReportsView';
 import { SettingsView } from '@/components/SettingsView';
+import { ShareLedModal } from '@/components/ShareLedModal';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
   fetchOrganisations,
@@ -39,6 +40,7 @@ function AuctionAppShell() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [shareLedOpen, setShareLedOpen] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userRoleLabel, setUserRoleLabel] = useState<string>('VIEWER');
 
@@ -187,6 +189,7 @@ function AuctionAppShell() {
           onSearchChange={setSearchQuery}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onOpenAuthModal={() => setAuthModalOpen(true)}
+          onOpenShareLed={() => setShareLedOpen(true)}
           onSignOut={async () => {
             await supabase.auth.signOut();
             setUserEmail(null);
@@ -214,6 +217,7 @@ function AuctionAppShell() {
               userEmail={userEmail}
               onNavigate={setActiveTab}
               onOpenAuth={() => setAuthModalOpen(true)}
+              onOpenShareLed={() => setShareLedOpen(true)}
             />
           )}
 
@@ -270,6 +274,7 @@ function AuctionAppShell() {
               tournamentId={activeTournament?.id || ''}
               config={config}
               sessions={sessions}
+              teams={teams}
               categories={categories}
               registrations={registrations}
               userEmail={userEmail}
@@ -332,6 +337,15 @@ function AuctionAppShell() {
         onClose={() => setAuthModalOpen(false)}
         onSuccess={loadWorkspaceData}
       />
+
+      {liveSession && (
+        <ShareLedModal
+          isOpen={shareLedOpen}
+          onClose={() => setShareLedOpen(false)}
+          sessionId={liveSession.id}
+          sessionTitle={liveSession.title}
+        />
+      )}
     </div>
   );
 }

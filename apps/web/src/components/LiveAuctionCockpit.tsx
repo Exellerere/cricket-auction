@@ -26,6 +26,9 @@ import {
 } from '@/lib/auction-api';
 import { supabase } from '@/lib/supabase';
 import { ComicIcon } from './ComicIcons';
+import { ShareLedModal } from './ShareLedModal';
+import { AcceleratedRoundModal } from './AcceleratedRoundModal';
+import { playBidChime, playGavelSold, playUnsoldBuzzer } from '@/lib/audio-effects';
 
 interface BidRow {
   id: string;
@@ -75,6 +78,8 @@ export function LiveAuctionCockpit({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stampBanner, setStampBanner] = useState<string | null>(null);
+  const [shareLedOpen, setShareLedOpen] = useState(false);
+  const [accelOpen, setAccelOpen] = useState(false);
 
   const rules: AuctionConfigRules | null = useMemo(() => (config ? toEngineRules(config) : null), [config]);
 
@@ -214,6 +219,7 @@ export function LiveAuctionCockpit({
         amount: bidAmount,
         source: 'auctioneer',
       });
+      playBidChime();
       await loadLiveDetails(session.id);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Bid rejected');
@@ -228,6 +234,8 @@ export function LiveAuctionCockpit({
     setError(null);
     try {
       await rpcFinalizePlayerSale(session.id, outcome, outcome === 'rtm' ? rtmTeamId : undefined);
+      if (outcome === 'sold' || outcome === 'rtm') playGavelSold();
+      else playUnsoldBuzzer();
       triggerStamp(outcome === 'sold' || outcome === 'rtm' ? 'SOLD!' : outcome.toUpperCase());
       await onRefresh();
       await loadLiveDetails(session.id);
@@ -348,14 +356,31 @@ export function LiveAuctionCockpit({
           </span>
         </div>
 
-        <Link
-          href={`/live/${session.id}`}
-          target="_blank"
-          className="comic-button px-4 py-2 rounded-xl bg-[#4ade80] text-slate-950 font-comic text-xs flex items-center gap-2"
-        >
-          <ComicIcon name="projector" size={16} />
-          <span>OPEN PROJECTOR / LED DISPLAY</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAccelOpen(true)}
+            className="comic-button px-3.5 py-2 rounded-xl bg-amber-300 text-slate-950 font-comic text-xs"
+          >
+            ACCELERATED / TIEBREAKER
+          </button>
+          <button
+            type="button"
+            onClick={() => setShareLedOpen(true)}
+            className="comic-button px-3.5 py-2 rounded-xl bg-[#FEF08A] text-slate-950 font-comic text-xs flex items-center gap-1.5"
+          >
+            <ComicIcon name="projector" size={16} />
+            <span>SHARE LED / QR</span>
+          </button>
+          <Link
+            href={`/live/${session.id}`}
+            target="_blank"
+            className="comic-button px-3.5 py-2 rounded-xl bg-[#4ade80] text-slate-950 font-comic text-xs flex items-center gap-1.5"
+          >
+            <ComicIcon name="projector" size={16} />
+            <span>OPEN PROJECTOR</span>
+          </Link>
+        </div>
       </div>
 
       {error && (
@@ -818,6 +843,26 @@ export function LiveAuctionCockpit({
           </div>
         </div>
       </div>
+
+      <ShareLedModal
+        isOpen={shareLedOpen}
+        onClose={() => setShareLedOpen(false)}
+        sessionId={session.id}
+        sessionTitle={session.title}
+      />
+
+      <AcceleratedRoundModal
+        isOpen={accelOpen}
+        onClose={() => setAccelOpen(false)}
+        session={session}
+        registrations={registrations}
+        teams={teams}
+        currency={currency}
+        onLaunched={async () => {
+          await onRefresh();
+          await loadLiveDetails(session.id);
+        }}
+      />
     </div>
   );
 }

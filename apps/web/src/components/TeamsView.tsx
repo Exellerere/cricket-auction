@@ -59,6 +59,7 @@ export function TeamsView({
   const [teamMembers, setTeamMembers] = useState<TeamMemberRow[]>([]);
   const [repEmail, setRepEmail] = useState('');
   const [repRole, setRepRole] = useState<'team_rep' | 'team_owner'>('team_rep');
+  const [catLimitsDraft, setCatLimitsDraft] = useState<Record<string, { min?: number; max?: number }>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -99,8 +100,10 @@ export function TeamsView({
   useEffect(() => {
     if (!selectedTeam) {
       setTeamMembers([]);
+      setCatLimitsDraft({});
       return;
     }
+    setCatLimitsDraft(selectedTeam.category_limits || {});
     supabase
       .from('auction_team_members')
       .select('id, team_id, user_id, role, can_bid')
@@ -187,6 +190,26 @@ export function TeamsView({
       setTeamMembers((data || []) as TeamMemberRow[]);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to assign representative');
+    }
+  };
+
+  const handleSaveCategoryMatrix = async () => {
+    if (!selectedTeam) return;
+    setSaving(true);
+    setError(null);
+    setStatusMsg(null);
+    try {
+      const { error: uErr } = await supabase
+        .from('auction_teams')
+        .update({ category_limits: catLimitsDraft, updated_at: new Date().toISOString() })
+        .eq('id', selectedTeam.id);
+      if (uErr) throw new Error(uErr.message);
+      await onRefresh();
+      setStatusMsg(`Saved category quota rules for ${selectedTeam.name}.`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save category rules');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -463,9 +486,66 @@ export function TeamsView({
               </form>
 
               {categories.length > 0 && (
-                <p className="font-bebas text-xs text-slate-700 dark:text-slate-300">
-                  CONFIGURED CATEGORIES AVAILABLE: {categories.map((c) => c.name).join(' • ')}
-                </p>
+                <div className="pt-3 border-t-2 border-black/20 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-comic text-xs uppercase">CATEGORY QUOTA RULES MATRIX</span>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleSaveCategoryMatrix}
+                      className="comic-button px-3 py-1 rounded-lg bg-[#0284c7] text-white font-comic text-[11px]"
+                    >
+                      SAVE MATRIX
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {categories.map((cat) => {
+                      const lim = catLimitsDraft[cat.name] || {};
+                      return (
+                        <div
+                          key={cat.id}
+                          className="p-2 rounded-xl bg-white dark:bg-slate-800 border-2 border-black flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="font-comic truncate">{cat.name}</span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="Min"
+                              value={lim.min ?? ''}
+                              onChange={(e) =>
+                                setCatLimitsDraft((prev) => ({
+                                  ...prev,
+                                  [cat.name]: {
+                                    ...prev[cat.name],
+                                    min: e.target.value === '' ? undefined : Number(e.target.value),
+                                  },
+                                }))
+                              }
+                              className="w-12 px-1.5 py-1 rounded border border-black font-mono text-[11px] text-slate-950"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="Max"
+                              value={lim.max ?? ''}
+                              onChange={(e) =>
+                                setCatLimitsDraft((prev) => ({
+                                  ...prev,
+                                  [cat.name]: {
+                                    ...prev[cat.name],
+                                    max: e.target.value === '' ? undefined : Number(e.target.value),
+                                  },
+                                }))
+                              }
+                              className="w-12 px-1.5 py-1 rounded border border-black font-mono text-[11px] text-slate-950"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
           )}

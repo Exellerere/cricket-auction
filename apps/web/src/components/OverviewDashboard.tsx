@@ -25,6 +25,7 @@ interface OverviewDashboardProps {
   userEmail: string | null;
   onNavigate: (tab: AuctionNavTab) => void;
   onOpenAuth: () => void;
+  onOpenShareLed?: () => void;
 }
 
 export function OverviewDashboard({
@@ -39,6 +40,7 @@ export function OverviewDashboard({
   userEmail,
   onNavigate,
   onOpenAuth,
+  onOpenShareLed,
 }: OverviewDashboardProps) {
   const soldCount = registrations.filter((r) => r.status === 'sold' || r.status === 'retained').length;
   const unsoldCount = registrations.filter((r) => r.status === 'unsold').length;
@@ -84,14 +86,26 @@ export function OverviewDashboard({
                 <span>OPEN LIVE COCKPIT</span>
               </button>
               {liveSession && (
-                <Link
-                  href={`/live/${liveSession.id}`}
-                  target="_blank"
-                  className="comic-button px-4 py-2.5 rounded-2xl bg-[#4ade80] hover:bg-emerald-300 text-slate-950 font-comic text-sm uppercase flex items-center gap-2"
-                >
-                  <ComicIcon name="projector" size={18} />
-                  <span>PUBLIC LED SCREEN</span>
-                </Link>
+                <>
+                  {onOpenShareLed && (
+                    <button
+                      type="button"
+                      onClick={onOpenShareLed}
+                      className="comic-button px-4 py-2.5 rounded-2xl bg-[#FEF08A] hover:bg-yellow-200 text-slate-950 font-comic text-sm uppercase flex items-center gap-2"
+                    >
+                      <ComicIcon name="projector" size={18} />
+                      <span>SHARE LED / QR</span>
+                    </button>
+                  )}
+                  <Link
+                    href={`/live/${liveSession.id}`}
+                    target="_blank"
+                    className="comic-button px-4 py-2.5 rounded-2xl bg-[#4ade80] hover:bg-emerald-300 text-slate-950 font-comic text-sm uppercase flex items-center gap-2"
+                  >
+                    <ComicIcon name="projector" size={18} />
+                    <span>PUBLIC LED SCREEN</span>
+                  </Link>
+                </>
               )}
             </>
           )}

@@ -14,6 +14,7 @@ interface HeaderProps {
   onSearchChange: (q: string) => void;
   onOpenMobileSidebar?: () => void;
   onOpenAuthModal: () => void;
+  onOpenShareLed?: () => void;
   onSignOut: () => void;
   liveSessionId?: string | null;
 }
@@ -27,6 +28,7 @@ export function Header({
   onSearchChange,
   onOpenMobileSidebar,
   onOpenAuthModal,
+  onOpenShareLed,
   onSignOut,
   liveSessionId,
 }: HeaderProps) {
@@ -88,14 +90,25 @@ export function Header({
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {liveSessionId && (
-            <Link
-              href={`/live/${liveSessionId}`}
-              target="_blank"
-              className="hidden sm:flex comic-button items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-300 hover:bg-amber-200 text-slate-950 font-comic text-xs"
-            >
-              <ComicIcon name="projector" size={15} />
-              <span>PUBLIC DISPLAY</span>
-            </Link>
+            <>
+              {onOpenShareLed && (
+                <button
+                  type="button"
+                  onClick={onOpenShareLed}
+                  className="hidden sm:flex comic-button items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-300 hover:bg-amber-200 text-slate-950 font-comic text-xs"
+                >
+                  <ComicIcon name="projector" size={15} />
+                  <span>SHARE LED</span>
+                </button>
+              )}
+              <Link
+                href={`/live/${liveSessionId}`}
+                target="_blank"
+                className="hidden xl:flex comic-button items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-cyan-100 text-slate-950 font-comic text-xs"
+              >
+                <span>OPEN DISPLAY</span>
+              </Link>
+            </>
           )}
 
           <Link

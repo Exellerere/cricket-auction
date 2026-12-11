@@ -21,17 +21,21 @@ import {
 } from '@/lib/spreadsheet-import';
 import {
   formatAuctionCurrency,
+  DEFAULT_AUCTION_RULES,
   type AuctionOrderMode,
   type CurrencyConfig,
   type IncrementTier,
 } from '@auction/engine';
 import { ComicIcon } from './ComicIcons';
+import { MockSimulatorModal } from './MockSimulatorModal';
+import type { TeamRow } from '@/lib/auction-api';
 
 interface AuctionSetupViewProps {
   activeOrg: OrganisationRow | null;
   tournamentId: string;
   config: AuctionConfigRow | null;
   sessions: AuctionSessionRow[];
+  teams: TeamRow[];
   categories: PlayerCategoryRow[];
   registrations: RegistrationWithPlayer[];
   userEmail: string | null;
@@ -52,6 +56,7 @@ export function AuctionSetupView({
   tournamentId,
   config,
   sessions,
+  teams,
   categories,
   registrations,
   userEmail,
@@ -92,6 +97,7 @@ export function AuctionSetupView({
 
   const [sessionTitle, setSessionTitle] = useState('Season Auction Session 1');
   const [isMockSession, setIsMockSession] = useState(false);
+  const [simModalOpen, setSimModalOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -797,6 +803,13 @@ export function AuctionSetupView({
             >
               BUILD QUEUE & OPEN LIVE COCKPIT
             </button>
+            <button
+              type="button"
+              onClick={() => setSimModalOpen(true)}
+              className="comic-button w-full py-2.5 rounded-xl bg-[#FEF08A] hover:bg-yellow-200 text-slate-950 font-comic text-xs uppercase"
+            >
+              RUN AI MOCK DRAFT SIMULATOR
+            </button>
           </div>
 
           <div className="comic-card-blue bg-white dark:bg-slate-900 p-5 text-slate-950 dark:text-white space-y-2.5">
@@ -832,6 +845,31 @@ export function AuctionSetupView({
           </div>
         </div>
       </div>
+
+      <MockSimulatorModal
+        isOpen={simModalOpen}
+        onClose={() => setSimModalOpen(false)}
+        teams={teams}
+        registrations={registrations}
+        categories={categories}
+        currency={currencyPreview}
+        rules={{
+          ...DEFAULT_AUCTION_RULES,
+          auctionName,
+          format,
+          currency: currencyPreview,
+          defaultTeamPurse: Number(defaultTeamPurse) || 100000000,
+          incrementMode,
+          minBidIncrement: Number(minBidIncrement) || 500000,
+          incrementTiers,
+          maxBidCap: maxBidCap ? Number(maxBidCap) : null,
+          allowTeamRepBidding,
+          allowRtm,
+          enforceMinSquadReserve,
+          unsoldRoundPolicy: unsoldPolicy,
+          orderMode,
+        }}
+      />
     </div>
   );
 }
